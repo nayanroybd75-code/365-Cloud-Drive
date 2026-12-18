@@ -14,7 +14,7 @@ echo "=== 365 Cloud Drive — Android APK Builder ==="
 echo "Target API Server: $VITE_API_BASE_URL"
 
 cd "$ROOT_DIR"
-npm ci
+npm install
 npm run build
 
 cd "$ROOT_DIR/platforms/mobile"

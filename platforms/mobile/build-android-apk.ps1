@@ -14,7 +14,7 @@ Set-Location $RootDir
 $env:VITE_API_BASE_URL = $ApiUrl.TrimEnd('/')
 
 Write-Host "[1/4] Building shared UI bundle with VITE_API_BASE_URL=$($env:VITE_API_BASE_URL)..." -ForegroundColor Yellow
-npm ci
+npm install
 npm run build
 
 Write-Host "[2/4] Installing Capacitor Android dependencies..." -ForegroundColor Yellow
