@@ -1,0 +1,6 @@
+{
+  "name": "365 Cloud Drive",
+  "description": "Multi-tenant, Telegram-powered cloud storage SaaS platform for personal and business workspaces.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
