@@ -14,11 +14,11 @@ echo "=== 365 Cloud Drive — Android APK Builder ==="
 echo "Target API Server: $VITE_API_BASE_URL"
 
 cd "$ROOT_DIR"
-npm install
+npm install --legacy-peer-deps
 npm run build
 
 cd "$ROOT_DIR/platforms/mobile"
-npm install
+npm install --legacy-peer-deps
 if [ ! -d "$ROOT_DIR/platforms/mobile/android" ]; then
   npx cap add android
 fi

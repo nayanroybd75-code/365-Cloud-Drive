@@ -14,7 +14,7 @@ Set-Location $RootDir
 $env:VITE_API_BASE_URL = $ApiUrl.TrimEnd('/')
 
 Write-Host "[1/3] Installing Node.js dependencies..." -ForegroundColor Yellow
-npm install
+npm install --legacy-peer-deps
 
 Write-Host "[2/3] Building shared UI bundle with VITE_API_BASE_URL=$($env:VITE_API_BASE_URL)..." -ForegroundColor Yellow
 npm run build

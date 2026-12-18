@@ -37,23 +37,20 @@ jobs:
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust build artifacts
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: platforms/desktop/src-tauri
-
       - name: Install dependencies & build UI bundle for Windows Desktop
         shell: pwsh
         env:
           VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || env.DEFAULT_API_URL }}
         run: |
-          npm install
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
-      - name: Build Windows NSIS (.exe) & MSI installers with Tauri 2
+      - name: Generate Tauri icons & build Windows NSIS (.exe) & MSI installers
         shell: pwsh
         working-directory: platforms/desktop
-        run: npx --yes @tauri-apps/cli@2 build
+        run: |
+          npx --yes @tauri-apps/cli@2 icon src-tauri/icons/icon.png
+          npx --yes @tauri-apps/cli@2 build
 
       - name: Stage Windows installers for upload
         shell: pwsh
@@ -95,19 +92,19 @@ jobs:
         env:
           VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.VITE_API_BASE_URL || env.DEFAULT_API_URL }}
         run: |
-          npm install
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
       - name: Sync Capacitor Android project & compile APK
         working-directory: platforms/mobile
         run: |
-          npm install
+          npm install --legacy-peer-deps --no-audit --no-fund
           rm -rf android
           npx cap add android
           npx cap sync android
           cd android
           chmod +x ./gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Stage Android APK for upload
         run: |
@@ -124,17 +121,20 @@ jobs:
 
   publish-release:
     name: Publish Direct Download Release
+    if: always() && (needs.build-windows.result == 'success' || needs.build-android-apk.result == 'success')
     needs: [build-windows, build-android-apk]
     runs-on: ubuntu-latest
     steps:
       - name: Download Windows Installer artifacts
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: 365-Cloud-Drive-Windows-Installer
           path: release-files
 
       - name: Download Android APK artifact
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: 365-Cloud-Drive-Android-APK
           path: release-files

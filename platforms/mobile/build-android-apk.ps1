@@ -14,12 +14,12 @@ Set-Location $RootDir
 $env:VITE_API_BASE_URL = $ApiUrl.TrimEnd('/')
 
 Write-Host "[1/4] Building shared UI bundle with VITE_API_BASE_URL=$($env:VITE_API_BASE_URL)..." -ForegroundColor Yellow
-npm install
+npm install --legacy-peer-deps
 npm run build
 
 Write-Host "[2/4] Installing Capacitor Android dependencies..." -ForegroundColor Yellow
 Set-Location "$RootDir\platforms\mobile"
-npm install
+npm install --legacy-peer-deps
 
 if (-Not (Test-Path "$RootDir\platforms\mobile\android")) {
   Write-Host "[3/4] Initializing Android Gradle project..." -ForegroundColor Yellow
