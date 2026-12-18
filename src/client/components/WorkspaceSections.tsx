@@ -290,7 +290,7 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
     );
   }
 
-  // Ad-Free Cloud Audio & YouTube Music Player
+  // Ad-Free Audius Music + Telegram Cloud Audio & Video Hub
   if (section === 'music') {
     return (
       <MusicPlayerView

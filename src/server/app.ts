@@ -11,6 +11,7 @@ import docsRoutes from './modules/docs/openapi.routes.ts';
 import downloadsRoutes from './modules/downloads/downloads.routes.ts';
 import filesRoutes from './modules/files/files.routes.ts';
 import foldersRoutes from './modules/folders/folders.routes.ts';
+import musicRoutes from './modules/music/music.routes.ts';
 import rbacRoutes from './modules/rbac/rbac.routes.ts';
 import sharingRoutes from './modules/sharing/sharing.routes.ts';
 import syncRoutes from './modules/sync/sync.routes.ts';
@@ -109,6 +110,7 @@ export function createApiApp() {
   apiV1.use('/files', filesRoutes);
   apiV1.use('/uploads', uploadsRoutes);
   apiV1.use('/downloads', downloadsRoutes);
+  apiV1.use('/music', musicRoutes);
   apiV1.use('/telegram', telegramRoutes);
   apiV1.use('/business', businessRoutes);
   apiV1.use('/sharing', sharingRoutes);
