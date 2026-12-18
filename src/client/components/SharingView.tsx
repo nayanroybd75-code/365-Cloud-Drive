@@ -7,6 +7,7 @@ import {
   formatBytes,
   formatDateTime,
 } from '../lib/api.ts';
+import { buildPublicShareUrl } from '../lib/platform.ts';
 import type { WorkspaceSummary } from '../types/index.ts';
 
 interface SharedLinkRow {
@@ -99,7 +100,7 @@ export const SharingView: React.FC<SharingViewProps> = ({ mode, workspace }) => 
   }, [loadData]);
 
   const copyShareUrl = async (id: string, token: string) => {
-    const url = `${window.location.origin}/share/${token}`;
+    const url = buildPublicShareUrl(token);
     try {
       await navigator.clipboard.writeText(url);
       setCopiedId(id);
@@ -272,7 +273,7 @@ export const SharingView: React.FC<SharingViewProps> = ({ mode, workspace }) => 
                                 )}
                               </button>
                               <a
-                                href={`/share/${link.token}`}
+                                href={buildPublicShareUrl(link.token)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline inline-flex items-center gap-1"

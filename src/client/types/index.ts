@@ -2,6 +2,7 @@ export type NavSection =
   | 'dashboard'
   | 'my-files'
   | 'gallery'
+  | 'music'
   | 'private-vault'
   | 'backup-sync'
   | 'shared-with-me'

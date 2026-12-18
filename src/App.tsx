@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { LogOut, Menu, Moon, Sun } from 'lucide-react';
-import { firebaseAuth, signOutFirebase } from './lib/firebase.ts';
+import {
+  FolderOpen,
+  Images,
+  LogOut,
+  Menu,
+  Moon,
+  Music,
+  Send,
+  Settings,
+  Sun,
+} from 'lucide-react';
+import {
+  firebaseAuth,
+  resolveGoogleRedirectResult,
+  signOutFirebase,
+} from './lib/firebase.ts';
 import {
   apiRequest,
   ApiError,
@@ -18,8 +32,8 @@ import {
 } from './client/lib/platform.ts';
 import { AdminView } from './client/components/AdminView.tsx';
 import { AuthView } from './client/components/AuthView.tsx';
-import { CreateCompanyModal } from './client/components/CreateCompanyModal.tsx';
 import { DashboardView } from './client/components/DashboardView.tsx';
+import { OfflineIndicator, PWAInstallButton } from './client/components/PWAInstallButton.tsx';
 import { PublicShareView } from './client/components/PublicShareView.tsx';
 import { Sidebar } from './client/components/Sidebar.tsx';
 import { WorkspaceSections } from './client/components/WorkspaceSections.tsx';
@@ -33,7 +47,8 @@ import type {
 const SECTION_LABELS: Record<NavSection, string> = {
   dashboard: 'Dashboard',
   'my-files': 'My Files',
-  gallery: 'Photo & Video Gallery',
+  gallery: 'Gallery',
+  music: 'Music',
   'private-vault': 'Private Vault',
   'backup-sync': 'Backup & Sync',
   'shared-with-me': 'Shared with Me',
@@ -52,6 +67,18 @@ const SECTION_LABELS: Record<NavSection, string> = {
   'super-admin': 'Super Admin',
 };
 
+const MOBILE_TABS: {
+  id: NavSection;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'telegram-storage', label: 'Telegram', icon: Send },
+  { id: 'my-files', label: 'Files', icon: FolderOpen },
+  { id: 'music', label: 'Music', icon: Music },
+  { id: 'gallery', label: 'Gallery', icon: Images },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
 export default function App() {
   const publicShareToken =
     typeof window !== 'undefined' && window.location.pathname.startsWith('/share/')
@@ -68,7 +95,6 @@ export default function App() {
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [companyModalOpen, setCompanyModalOpen] = useState(false);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -86,10 +112,14 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Restore session on mount: try Firebase Auth first, then refresh cookie (web) or native refresh token
+  // Restore session on mount: resolve mobile Google redirect, check Firebase Auth, then refresh session
   useEffect(() => {
     if (publicShareToken) return;
     let active = true;
+
+    void resolveGoogleRedirectResult().catch(() => {
+      // No pending redirect sign-in
+    });
 
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (fbUser) => {
       if (!active) return;
@@ -114,7 +144,6 @@ export default function App() {
         return;
       }
 
-      // If native shell has no server URL or no stored refresh token yet, skip network call cleanly
       const nativeShell = isNativeShell();
       const nativeRt = getNativeRefreshToken();
       if (nativeShell && (!getApiBaseUrl() || !nativeRt)) {
@@ -162,7 +191,7 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [publicShareToken]);
 
   const fetchDashboard = useCallback(
     async (tenantId: string, range: '7d' | '30d' | '12m' = dashboardRange) => {
@@ -230,24 +259,29 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-        <p className="text-sm text-slate-500 dark:text-slate-400">Loading 365 Cloud Drive...</p>
+      <div className="min-h-dvh glass-canvas flex items-center justify-center">
+        <div className="glass-panel rounded-2xl px-6 py-4 text-sm text-slate-600 dark:text-slate-300">
+          Loading 365 Cloud Drive...
+        </div>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <AuthView
-        isDark={isDark}
-        onToggleTheme={() => setIsDark((prev) => !prev)}
-        onAuthenticated={({ user: authedUser, workspaces: wsList, defaultTenantId }) => {
-          setUser(authedUser);
-          setWorkspaces(wsList);
-          setActiveWorkspaceId(defaultTenantId ?? wsList[0]?.id ?? null);
-          setActiveSection('telegram-storage');
-        }}
-      />
+      <>
+        <AuthView
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((prev) => !prev)}
+          onAuthenticated={({ user: authedUser, workspaces: wsList, defaultTenantId }) => {
+            setUser(authedUser);
+            setWorkspaces(wsList);
+            setActiveWorkspaceId(defaultTenantId ?? wsList[0]?.id ?? null);
+            setActiveSection('telegram-storage');
+          }}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -255,7 +289,7 @@ export default function App() {
     workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0] ?? null;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-dvh glass-canvas text-slate-900 dark:text-slate-100 flex">
       <Sidebar
         user={user}
         workspaces={workspaces}
@@ -278,31 +312,31 @@ export default function App() {
             setActiveSection('dashboard');
           }
         }}
-        onOpenCreateCompany={() => setCompanyModalOpen(true)}
+        onOpenCreateCompany={() => undefined}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Contextual Top Bar */}
-        <header className="h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Compact Frosted Glass Top Bar */}
+        <header className="h-14 sm:h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-white/50 dark:border-white/10 glass-bar flex items-center justify-between gap-3 sticky top-0 z-20">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation"
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/10"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-2 text-sm min-w-0 truncate">
-              <span className="font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                {SECTION_LABELS[activeSection]}
-              </span>
-            </div>
+            <span className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
+              {SECTION_LABELS[activeSection]}
+            </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="hidden md:inline text-xs text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
+
+            <span className="hidden md:inline text-xs text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
               {user.fullName}
             </span>
 
@@ -310,7 +344,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((prev) => !prev)}
               aria-label="Toggle theme"
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="min-w-[40px] min-h-[40px] rounded-xl border border-white/60 dark:border-white/15 bg-white/60 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors flex items-center justify-center"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -318,16 +352,17 @@ export default function App() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              aria-label="Sign Out"
+              className="min-h-[40px] px-3 py-2 text-xs font-medium rounded-xl border border-white/60 dark:border-white/15 bg-white/60 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </header>
 
-        {/* Main Workspace Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto">
+        {/* Main Workspace Viewport (with bottom padding for iPhone/Android tab bar) */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto">
           {activeSection === 'super-admin' && user.isSuperAdmin ? (
             <AdminView />
           ) : activeSection === 'dashboard' ? (
@@ -360,14 +395,35 @@ export default function App() {
         </main>
       </div>
 
-      <CreateCompanyModal
-        open={companyModalOpen}
-        onClose={() => setCompanyModalOpen(false)}
-        onCreated={async (newTenantId) => {
-          await reloadUserProfile(newTenantId);
-          setActiveSection('dashboard');
-        }}
-      />
+      {/* Mobile / iPhone Frosted Glass Bottom Tab Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-bar border-t border-white/60 dark:border-white/10 pb-safe"
+      >
+        <div className="grid grid-cols-5 items-center h-15 px-1">
+          {MOBILE_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(tab.id)}
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                  isActive
+                    ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] leading-tight whitespace-nowrap">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <OfflineIndicator />
     </div>
   );
 }

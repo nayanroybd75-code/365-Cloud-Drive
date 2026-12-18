@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Link2, Lock, Trash2, Users, X } from 'lucide-react';
 import { apiRequest, ApiError, formatDateTime } from '../lib/api.ts';
+import { buildPublicShareUrl } from '../lib/platform.ts';
 import type { WorkspaceSummary } from '../types/index.ts';
 
 interface ShareTarget {
@@ -107,7 +108,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ open, target, workspace,
           },
         },
       );
-      setCreatedUrl(`${window.location.origin}${res.link.sharePath}`);
+      setCreatedUrl(buildPublicShareUrl(res.link.sharePath));
       setPassword('');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create share link.');

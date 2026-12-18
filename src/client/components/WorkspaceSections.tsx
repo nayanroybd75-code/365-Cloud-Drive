@@ -20,6 +20,7 @@ import { LOCALES } from '../lib/i18n.ts';
 import { BackupSyncView } from './BackupSyncView.tsx';
 import { FileManagerView } from './FileManagerView.tsx';
 import { GalleryView } from './GalleryView.tsx';
+import { MusicPlayerView } from './MusicPlayerView.tsx';
 import { NativeAppsView } from './NativeAppsView.tsx';
 import { PrivateVaultView } from './PrivateVaultView.tsx';
 import { SharingView } from './SharingView.tsx';
@@ -283,6 +284,16 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
   if (section === 'gallery') {
     return (
       <GalleryView
+        workspace={workspace}
+        onStorageMutated={() => void onWorkspaceUpdated()}
+      />
+    );
+  }
+
+  // Ad-Free Cloud Audio & YouTube Music Player
+  if (section === 'music') {
+    return (
+      <MusicPlayerView
         workspace={workspace}
         onStorageMutated={() => void onWorkspaceUpdated()}
       />
@@ -766,25 +777,26 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
   // Settings
   if (section === 'settings') {
     const canEditWorkspace = workspace.permissions.includes('workspace.settings');
+    const isGoogleAccount = user.authMethod === 'firebase';
     return (
       <div className="space-y-6 max-w-2xl">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             Settings
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Manage your account, password, Telegram connection, and app preferences
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+            Manage your account, password, Telegram connection, and glass theme preferences
           </p>
         </div>
 
         {feedback && (
-          <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+          <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
             <Check className="w-4 h-4 shrink-0" />
             <span>{feedback}</span>
           </div>
         )}
         {error && (
-          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+          <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-xs text-red-700 dark:text-red-300">
             {error}
           </div>
         )}
@@ -792,18 +804,18 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
         {/* Account & Drive Name */}
         <form
           onSubmit={handleSaveSettings}
-          className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4"
+          className="p-6 rounded-3xl glass-panel space-y-4"
         >
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Account &amp; Drive Profile
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <div className="p-3.5 rounded-2xl bg-white/50 dark:bg-slate-950/50 border border-white/60 dark:border-white/10">
               <p className="text-slate-500 dark:text-slate-400">Account Name</p>
               <p className="font-medium text-slate-900 dark:text-white mt-0.5">{user.fullName}</p>
             </div>
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <div className="p-3.5 rounded-2xl bg-white/50 dark:bg-slate-950/50 border border-white/60 dark:border-white/10">
               <p className="text-slate-500 dark:text-slate-400">Email</p>
               <p className="font-medium text-slate-900 dark:text-white mt-0.5 truncate">{user.email}</p>
             </div>
@@ -824,7 +836,7 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
               disabled={!canEditWorkspace}
               value={workspaceNameInput}
               onChange={(e) => setWorkspaceNameInput(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full min-h-[44px] px-3.5 text-sm rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-slate-950/60 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
@@ -832,7 +844,7 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
             <button
               type="submit"
               disabled={savingSettings}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors disabled:opacity-60"
+              className="min-h-[44px] px-5 py-2 text-xs font-medium rounded-2xl bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-60"
             >
               {savingSettings ? 'Saving...' : 'Save Changes'}
             </button>
@@ -842,32 +854,36 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
         {/* Change / Reset Password */}
         <form
           onSubmit={handleChangePassword}
-          className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4"
+          className="p-6 rounded-3xl glass-panel space-y-4"
         >
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Change Password
+              {isGoogleAccount ? 'Set or Reset Password' : 'Change Password'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Update your sign-in password securely
+              {isGoogleAccount
+                ? 'Signed in with Google — set a password to also sign in with email on Windows or Android'
+                : 'Update your sign-in password securely'}
             </p>
           </div>
 
           <div className="space-y-3">
-            <div className="space-y-1">
-              <label htmlFor="cur-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Current Password
-              </label>
-              <input
-                id="cur-pass"
-                type="password"
-                required
-                value={currentPasswordInput}
-                onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                placeholder="Enter current password"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
+            {!isGoogleAccount && (
+              <div className="space-y-1">
+                <label htmlFor="cur-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Current Password
+                </label>
+                <input
+                  id="cur-pass"
+                  type="password"
+                  required
+                  value={currentPasswordInput}
+                  onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                  placeholder="Enter current password"
+                  className="w-full min-h-[44px] px-3.5 text-sm rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-slate-950/60 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -882,7 +898,7 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
                   value={newPasswordInput}
                   onChange={(e) => setNewPasswordInput(e.target.value)}
                   placeholder="Min 8 characters"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3.5 text-sm rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-slate-950/60 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
 
@@ -898,7 +914,7 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
                   value={confirmPasswordInput}
                   onChange={(e) => setConfirmPasswordInput(e.target.value)}
                   placeholder="Repeat new password"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] px-3.5 text-sm rounded-2xl border border-slate-200/80 dark:border-white/15 bg-white/75 dark:bg-slate-950/60 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
             </div>
@@ -907,14 +923,14 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
           <button
             type="submit"
             disabled={savingPassword}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors disabled:opacity-60"
+            className="min-h-[44px] px-5 py-2 text-xs font-medium rounded-2xl bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-60"
           >
             {savingPassword ? 'Updating...' : 'Update Password'}
           </button>
         </form>
 
         {/* Telegram & Appearance */}
-        <div className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
+        <div className="p-6 rounded-3xl glass-panel space-y-5">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Preferences &amp; Reset
           </h2>
@@ -931,29 +947,29 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('telegram-storage')}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap"
+              className="min-h-[42px] px-4 py-2 text-xs font-medium rounded-xl bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap"
             >
               Manage Telegram
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-200/60 dark:border-white/10">
             <div>
-              <p className="text-sm font-medium text-slate-900 dark:text-white">Theme Mode</p>
+              <p className="text-sm font-medium text-slate-900 dark:text-white">Glass Theme Mode</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Switch between light and dark mode
+                Switch between frosted light and dark glass
               </p>
             </div>
             <button
               type="button"
               onClick={onToggleTheme}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+              className="min-h-[42px] px-4 py-2 text-xs font-medium rounded-xl border border-white/60 dark:border-white/15 bg-white/70 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap"
             >
               {isDark ? 'Switch to Light' : 'Switch to Dark'}
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-200/60 dark:border-white/10">
             <div>
               <p className="text-sm font-medium text-slate-900 dark:text-white">Reset App Session</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -963,7 +979,7 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
             <button
               type="button"
               onClick={handleResetLocalSession}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap"
+              className="min-h-[42px] px-4 py-2 text-xs font-medium rounded-xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 hover:bg-red-500/15 whitespace-nowrap"
             >
               Reset &amp; Sign Out
             </button>

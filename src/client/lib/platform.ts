@@ -116,6 +116,27 @@ export function resolveApiUrl(path: string): string {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+export function buildPublicShareUrl(tokenOrPath: string): string {
+  const cleanPath = tokenOrPath.startsWith('/share/')
+    ? tokenOrPath
+    : `/share/${encodeURIComponent(tokenOrPath.replace(/^\/+/, ''))}`;
+
+  if (typeof window !== 'undefined' && !isNativeShell()) {
+    const { origin, hostname, protocol } = window.location;
+    const isLocalHost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.localhost') ||
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
+
+    if (protocol === 'https:' && !isLocalHost && !isAiStudioPreviewUrl(origin)) {
+      return `${origin}${cleanPath}`;
+    }
+  }
+
+  return `${BUILT_IN_API_BASE_URL}${cleanPath}`;
+}
+
 /**
  * Native shells (Tauri Windows / Capacitor Android) cannot reliably store
  * cross-origin HttpOnly cookies. Refresh tokens are only persisted on native

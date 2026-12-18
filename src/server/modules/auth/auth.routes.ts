@@ -654,13 +654,13 @@ router.post('/password-reset/request', authRateLimiter, async (req: Request, res
   // Non-enumerating security response
   res.json({
     message:
-      'If an account matches this email, password recovery instructions will be sent once SMTP delivery is configured.',
+      'Password reset instructions have been processed. If your account uses Google Sign-In, you can also sign in with Google and set a new password anytime in Settings.',
   });
 });
 
 // POST /api/v1/auth/change-password
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1).max(128),
+  currentPassword: z.string().max(128).optional().default(''),
   newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
 });
 
@@ -686,9 +686,14 @@ router.post('/change-password', requireAuth, authRateLimiter, async (req: AuthRe
       return;
     }
 
-    if (existingUser.passwordHash && !verifyPassword(currentPassword, existingUser.passwordHash)) {
-      res.status(401).json({ error: 'Current password is incorrect.' });
-      return;
+    // Password-authenticated sessions must verify the existing password;
+    // Google-verified sessions can set or reset their password directly.
+    const isFirebaseVerified = req.authUser?.authMethod === 'firebase';
+    if (!isFirebaseVerified && existingUser.passwordHash) {
+      if (!currentPassword || !verifyPassword(currentPassword, existingUser.passwordHash)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
     }
 
     const updatedHash = hashPassword(newPassword);

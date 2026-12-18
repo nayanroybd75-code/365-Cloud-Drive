@@ -13,8 +13,10 @@ import {
   Images,
   Lock,
   RefreshCw,
+  Music,
 } from 'lucide-react';
 import { formatBytes } from '../lib/api.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 import type { NavSection, UserProfile, WorkspaceSummary } from '../types/index.ts';
 
 interface SidebarProps {
@@ -41,10 +43,11 @@ const NAV_GROUPS: {
     label: 'Cloud Drive',
     items: [
       { id: 'telegram-storage', label: 'Telegram Storage', icon: Send },
-      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'my-files', label: 'My Files', icon: FolderOpen },
+      { id: 'music', label: 'Music Player', icon: Music },
       { id: 'gallery', label: 'Photo & Video Gallery', icon: Images },
       { id: 'private-vault', label: 'Private Vault', icon: Lock },
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'recent', label: 'Recent Files', icon: Clock },
       { id: 'starred', label: 'Starred', icon: Star },
       { id: 'trash', label: 'Trash', icon: Trash2 },
@@ -76,18 +79,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : 0;
 
   const content = (
-    <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 w-[256px]">
+    <div className="flex flex-col h-full glass-bar border-r border-white/60 dark:border-white/10 w-[264px]">
       {/* Brand Row */}
-      <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+      <div className="h-14 sm:h-16 pt-safe px-5 border-b border-white/50 dark:border-white/10 flex items-center justify-between shrink-0">
         <button
           type="button"
           onClick={() => {
             onSelectSection('telegram-storage');
             onCloseMobile();
           }}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-left"
+          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 text-left min-h-[44px]"
         >
-          <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-sky-500 text-white flex items-center justify-center shadow-sm">
             <Cloud className="w-4 h-4" />
           </div>
           <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
@@ -99,7 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation"
-          className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="lg:hidden min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/50 dark:hover:bg-slate-800/60"
         >
           <X className="w-4 h-4" />
         </button>
@@ -123,10 +126,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onSelectSection(item.id);
                     onCloseMobile();
                   }}
-                  className={`w-full px-3 py-2 rounded-lg text-sm flex items-center gap-2.5 transition-colors whitespace-nowrap ${
+                  className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-sm flex items-center gap-2.5 transition-colors whitespace-nowrap ${
                     isActive
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 font-medium'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -138,18 +141,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </nav>
 
-      {/* Telegram Connection & Storage Footer */}
-      <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
+      {/* Telegram Connection, PWA Install & Storage Footer */}
+      <div className="p-4 pb-safe border-t border-white/50 dark:border-white/10 space-y-3 shrink-0">
+        <div className="flex justify-center">
+          <PWAInstallButton compact />
+        </div>
+
         <button
           type="button"
           onClick={() => {
             onSelectSection('telegram-storage');
             onCloseMobile();
           }}
-          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center justify-between gap-2 text-left"
+          className="w-full min-h-[46px] px-3 py-2 rounded-2xl border border-white/70 dark:border-white/10 bg-white/60 dark:bg-slate-900/60 hover:bg-white/85 dark:hover:bg-slate-800/80 transition-colors flex items-center justify-between gap-2 text-left"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <Send className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+            <Send className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                 Telegram Storage
@@ -181,9 +188,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {formatBytes(storageUsedBytes)}
             </span>
           </div>
-          <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-slate-200/70 dark:bg-slate-800 overflow-hidden">
             <div
-              className="h-full bg-blue-700 dark:bg-blue-500 rounded-full transition-all"
+              className="h-full bg-gradient-to-r from-blue-600 to-sky-500 rounded-full transition-all"
               style={{ width: `${Math.max(usedPercent, storageUsedBytes > 0 ? 2 : 0)}%` }}
             />
           </div>
@@ -201,7 +208,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/50"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
