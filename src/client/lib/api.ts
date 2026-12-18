@@ -208,12 +208,10 @@ export async function apiRequest<T>(
   return data as T;
 }
 
-export async function uploadFileWithProgress(params: {
-  file: File;
-  tenantId: string;
-  folderId?: string | null;
-  onProgress?: (percent: number, loadedBytes: number, totalBytes: number) => void;
-}): Promise<{
+const CHUNKED_UPLOAD_THRESHOLD_BYTES = 4 * 1024 * 1024; // Files > 4 MiB use Cloud Run-safe chunked uploads
+const DEFAULT_CLIENT_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MiB chunks stay safely below Cloud Run's 32 MiB limit
+
+interface UploadResponsePayload {
   uploaded: {
     id: string;
     name: string;
@@ -221,8 +219,196 @@ export async function uploadFileWithProgress(params: {
     duplicateOf: { id: string; name: string } | null;
   }[];
   failed: { name: string; error: string }[];
-}> {
+}
+
+function parseUploadErrorMessage(status: number, responseText: string): string {
+  if (responseText) {
+    try {
+      const parsed = JSON.parse(responseText) as {
+        error?: unknown;
+        failed?: { error?: string }[];
+      };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        return parsed.error;
+      }
+      if (parsed.failed?.[0]?.error) {
+        return parsed.failed[0].error;
+      }
+    } catch {
+      // Non-JSON proxy/gateway response (e.g., HTML 413/502/504 from Cloud Run)
+    }
+  }
+  if (status === 413) {
+    return 'File chunk exceeded the server request size limit (HTTP 413). Please retry.';
+  }
+  if (status === 401) {
+    return 'Your session expired. Please sign in again and retry the upload.';
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return `Upload server was temporarily busy (HTTP ${status}). Please try again.`;
+  }
+  return status > 0
+    ? `Upload failed with server error (HTTP ${status}). Please try again.`
+    : 'Network error while uploading file.';
+}
+
+async function sendSingleChunkXhr(params: {
+  url: string;
+  tenantId: string;
+  token: string | null;
+  chunk: Blob;
+  onChunkProgress: (loadedBytes: number) => void;
+}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', params.url, true);
+    xhr.withCredentials = !isNativeShell();
+    xhr.setRequestHeader('X-Tenant-Id', params.tenantId);
+    xhr.setRequestHeader('X-Device-Type', detectClientPlatform());
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (params.token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${params.token}`);
+    }
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable) {
+        params.onChunkProgress(evt.loaded);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onChunkProgress(params.chunk.size);
+        resolve();
+        return;
+      }
+      reject(new ApiError(parseUploadErrorMessage(xhr.status, xhr.responseText), xhr.status));
+    };
+
+    xhr.onerror = () => reject(new ApiError('Network error while uploading file chunk.', 0));
+    xhr.send(params.chunk);
+  });
+}
+
+async function uploadLargeFileChunked(params: {
+  file: File;
+  tenantId: string;
+  folderId?: string | null;
+  onProgress?: (percent: number, loadedBytes: number, totalBytes: number) => void;
+}): Promise<UploadResponsePayload> {
+  const totalBytes = params.file.size;
+  let chunkSize = DEFAULT_CLIENT_CHUNK_BYTES;
+  let totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSize));
+
+  const init = await apiRequest<{
+    uploadId: string;
+    jobId: string;
+    provider: string;
+    chunkSizeBytes?: number;
+  }>('/api/v1/uploads/chunked/init', {
+    method: 'POST',
+    tenantId: params.tenantId,
+    body: {
+      fileName: params.file.name,
+      mimeType: params.file.type || 'application/octet-stream',
+      totalSize: totalBytes,
+      totalChunks,
+      folderId: params.folderId ?? null,
+    },
+  });
+
+  if (init.chunkSizeBytes && init.chunkSizeBytes > 0 && init.chunkSizeBytes <= chunkSize) {
+    chunkSize = init.chunkSizeBytes;
+    totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSize));
+  }
+
+  let uploadedBytesBeforeChunk = 0;
+
+  try {
+    for (let index = 0; index < totalChunks; index++) {
+      const start = index * chunkSize;
+      const end = Math.min(totalBytes, start + chunkSize);
+      const slice = params.file.slice(start, end);
+      const chunkUrl = resolveApiUrl(
+        `/api/v1/uploads/chunked/${encodeURIComponent(init.uploadId)}/chunk?index=${index}&total=${totalChunks}`,
+      );
+
+      let chunkUploaded = false;
+      let lastErr: unknown;
+
+      for (let attempt = 1; attempt <= 3 && !chunkUploaded; attempt++) {
+        try {
+          const token = await resolveBearerToken();
+          await sendSingleChunkXhr({
+            url: chunkUrl,
+            tenantId: params.tenantId,
+            token,
+            chunk: slice,
+            onChunkProgress: (loadedInChunk) => {
+              const combined = Math.min(totalBytes, uploadedBytesBeforeChunk + loadedInChunk);
+              const pct = totalBytes > 0 ? Math.min(98, Math.round((combined / totalBytes) * 100)) : 98;
+              params.onProgress?.(pct, combined, totalBytes);
+            },
+          });
+          chunkUploaded = true;
+        } catch (err) {
+          lastErr = err;
+          const retryable =
+            err instanceof ApiError
+              ? err.status === 0 || err.status === 429 || err.status >= 500
+              : true;
+          if (!retryable || attempt >= 3) {
+            throw err;
+          }
+          await new Promise((r) => setTimeout(r, attempt * 900));
+        }
+      }
+
+      if (!chunkUploaded) {
+        throw lastErr instanceof Error ? lastErr : new ApiError('Chunk upload failed.', 0);
+      }
+
+      uploadedBytesBeforeChunk = end;
+      const pct = totalBytes > 0 ? Math.min(98, Math.round((uploadedBytesBeforeChunk / totalBytes) * 100)) : 98;
+      params.onProgress?.(pct, uploadedBytesBeforeChunk, totalBytes);
+    }
+
+    const finalized = await apiRequest<UploadResponsePayload>(
+      `/api/v1/uploads/chunked/${encodeURIComponent(init.uploadId)}/complete`,
+      {
+        method: 'POST',
+        tenantId: params.tenantId,
+        body: {
+          totalChunks,
+          jobId: init.jobId,
+        },
+      },
+    );
+
+    params.onProgress?.(100, totalBytes, totalBytes);
+    return finalized;
+  } catch (err) {
+    await apiRequest(`/api/v1/uploads/chunked/${encodeURIComponent(init.uploadId)}`, {
+      method: 'DELETE',
+      tenantId: params.tenantId,
+    }).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function uploadFileWithProgress(params: {
+  file: File;
+  tenantId: string;
+  folderId?: string | null;
+  onProgress?: (percent: number, loadedBytes: number, totalBytes: number) => void;
+}): Promise<UploadResponsePayload> {
   assertNativeServerConfigured();
+
+  // Automatically use resilient 8 MiB chunked uploads for files > 4 MiB (prevents Cloud Run 32 MiB 413 errors)
+  if (params.file.size > CHUNKED_UPLOAD_THRESHOLD_BYTES) {
+    return uploadLargeFileChunked(params);
+  }
+
   const token = await resolveBearerToken();
   const query = params.folderId ? `?folderId=${encodeURIComponent(params.folderId)}` : '';
   const url = resolveApiUrl(`/api/v1/uploads${query}`);
@@ -245,24 +431,18 @@ export async function uploadFileWithProgress(params: {
     };
 
     xhr.onload = () => {
-      try {
-        const parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
-        if (xhr.status >= 200 && xhr.status < 300) {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const parsed = (xhr.responseText ? JSON.parse(xhr.responseText) : {}) as UploadResponsePayload;
           params.onProgress?.(100, params.file.size, params.file.size);
           resolve(parsed);
-        } else {
-          reject(
-            new ApiError(
-              typeof parsed.error === 'string'
-                ? parsed.error
-                : parsed.failed?.[0]?.error || 'Upload failed.',
-              xhr.status,
-            ),
-          );
+        } catch {
+          reject(new ApiError('Server returned an unexpected upload response.', xhr.status));
         }
-      } catch {
-        reject(new ApiError('Invalid upload response from server.', xhr.status));
+        return;
       }
+
+      reject(new ApiError(parseUploadErrorMessage(xhr.status, xhr.responseText), xhr.status));
     };
 
     xhr.onerror = () => reject(new ApiError('Network error while uploading file.', 0));

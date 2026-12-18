@@ -279,6 +279,67 @@ test('Phase 2 end-to-end folders, streaming uploads/downloads, duplicates, integ
       }),
     });
     assert.equal(bulkPurgeRes.status, 200);
+
+    // 9. Cloud Run-safe multi-chunk upload -> download integrity check
+    const partA = Buffer.from('CHUNK-PART-0-AUDIO-HEADER-');
+    const partB = Buffer.from('CHUNK-PART-1-AUDIO-PAYLOAD-END');
+    const combined = Buffer.concat([partA, partB]);
+
+    const chunkInitRes = await fetch(`${baseUrl}/api/v1/uploads/chunked/init`, {
+      method: 'POST',
+      headers: { ...headersA, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: 'coke-studio-bangla-mix.mp3',
+        mimeType: 'audio/mpeg',
+        totalSize: combined.length,
+        totalChunks: 2,
+      }),
+    });
+    assert.equal(chunkInitRes.status, 201);
+    const chunkInitJson = (await chunkInitRes.json()) as { uploadId: string; jobId: string };
+
+    const putChunk0 = await fetch(
+      `${baseUrl}/api/v1/uploads/chunked/${chunkInitJson.uploadId}/chunk?index=0&total=2`,
+      {
+        method: 'POST',
+        headers: { ...headersA, 'Content-Type': 'application/octet-stream' },
+        body: partA,
+      },
+    );
+    assert.equal(putChunk0.status, 200);
+
+    const putChunk1 = await fetch(
+      `${baseUrl}/api/v1/uploads/chunked/${chunkInitJson.uploadId}/chunk?index=1&total=2`,
+      {
+        method: 'POST',
+        headers: { ...headersA, 'Content-Type': 'application/octet-stream' },
+        body: partB,
+      },
+    );
+    assert.equal(putChunk1.status, 200);
+
+    const chunkCompleteRes = await fetch(
+      `${baseUrl}/api/v1/uploads/chunked/${chunkInitJson.uploadId}/complete`,
+      {
+        method: 'POST',
+        headers: { ...headersA, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ totalChunks: 2, jobId: chunkInitJson.jobId }),
+      },
+    );
+    assert.equal(chunkCompleteRes.status, 201);
+    const chunkCompleteJson = (await chunkCompleteRes.json()) as {
+      uploaded: { id: string; sizeBytes: number }[];
+    };
+    assert.equal(chunkCompleteJson.uploaded.length, 1);
+    assert.equal(chunkCompleteJson.uploaded[0].sizeBytes, combined.length);
+
+    const chunkDlRes = await fetch(
+      `${baseUrl}/api/v1/downloads/${chunkCompleteJson.uploaded[0].id}?inline=1`,
+      { headers: headersA },
+    );
+    assert.equal(chunkDlRes.status, 200);
+    const downloadedBuf = Buffer.from(await chunkDlRes.arrayBuffer());
+    assert.equal(downloadedBuf.toString('utf8'), combined.toString('utf8'));
   } finally {
     for (const userId of createdUserIds) {
       await db.delete(tenants).where(eq(tenants.ownerUserId, userId));

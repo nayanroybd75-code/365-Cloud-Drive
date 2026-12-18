@@ -129,6 +129,64 @@ export class TelegramMTProtoAdapter implements StorageProviderAdapter {
   }
 
   /**
+   * Uploads a single pre-sliced client chunk directly to Telegram as a durable file part.
+   * Writes to a confined temporary file, computes SHA-256, uploads via MTProto with retries,
+   * and deletes the temporary file immediately.
+   */
+  async uploadSingleChunkPart(params: {
+    tenantId: string;
+    fileId: string;
+    partIndex: number;
+    totalParts: number;
+    fileName: string;
+    buffer: Buffer;
+    telegramConnectionId: string;
+    telegramChatId: string;
+  }): Promise<StoredFilePartInfo> {
+    if (!params.telegramConnectionId || !params.telegramChatId) {
+      throw new TelegramOperationalError(
+        'A connected Telegram account and storage destination are required for Telegram uploads.',
+        409,
+        'NO_TELEGRAM_DESTINATION',
+      );
+    }
+
+    const baseName = (params.fileName || `${params.fileId}.bin`).slice(0, 160);
+    const partSha = crypto.createHash('sha256').update(params.buffer).digest('hex');
+    const partSize = params.buffer.length;
+
+    await fsp.mkdir(PART_TEMP_ROOT, { recursive: true });
+    const partPath = buildConfinedTempPartPath(params.fileId, params.partIndex);
+
+    try {
+      await fsp.writeFile(partPath, params.buffer, { flag: 'wx' });
+      const partFileName =
+        params.totalParts <= 1 ? baseName : `${baseName}.part${params.partIndex + 1}`;
+      const caption = `365 Cloud Drive | file:${params.fileId} | part:${params.partIndex + 1}/${params.totalParts} | sha256:${partSha.slice(0, 16)}`;
+
+      const uploaded = await this.uploadSinglePartWithRetry({
+        tenantId: params.tenantId,
+        connectionId: params.telegramConnectionId,
+        chatId: params.telegramChatId,
+        partPath,
+        partFileName,
+        partSize,
+        caption,
+      });
+
+      return {
+        partIndex: params.partIndex,
+        sizeBytes: partSize,
+        sha256Checksum: partSha,
+        telegramMessageId: uploaded.messageId,
+        telegramFileId: uploaded.telegramFileId,
+      };
+    } finally {
+      await fsp.rm(partPath, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
    * Streams incoming file bytes into bounded disk-backed part buffers (default 50 MiB),
    * computes full-file & per-part SHA-256 checksums, uploads each part to the tenant's
    * connected Telegram destination via MTProto, and deletes temporary part files immediately.
