@@ -9,7 +9,13 @@ import {
   setFirebaseAuthMode,
   setPasswordSessionToken,
 } from './client/lib/api.ts';
-import { resolveApiUrl } from './client/lib/platform.ts';
+import {
+  getApiBaseUrl,
+  getNativeRefreshToken,
+  isNativeShell,
+  resolveApiUrl,
+  setNativeRefreshToken,
+} from './client/lib/platform.ts';
 import { AdminView } from './client/components/AdminView.tsx';
 import { AuthView } from './client/components/AuthView.tsx';
 import { CreateCompanyModal } from './client/components/CreateCompanyModal.tsx';
@@ -56,7 +62,7 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<NavSection>('telegram-storage');
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [dashboardRange, setDashboardRange] = useState<'7d' | '30d' | '12m'>('7d');
   const [dashboardLoading, setDashboardLoading] = useState(false);
@@ -80,7 +86,7 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Restore session on mount: try Firebase Auth first, then HttpOnly refresh cookie
+  // Restore session on mount: try Firebase Auth first, then refresh cookie (web) or native refresh token
   useEffect(() => {
     if (publicShareToken) return;
     let active = true;
@@ -88,7 +94,7 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (fbUser) => {
       if (!active) return;
 
-      if (fbUser) {
+      if (fbUser && (!isNativeShell() || getApiBaseUrl())) {
         try {
           setFirebaseAuthMode();
           const res = await apiRequest<{
@@ -108,25 +114,45 @@ export default function App() {
         return;
       }
 
-      // If no Firebase user, attempt password session refresh via HttpOnly cookie
+      // If native shell has no server URL or no stored refresh token yet, skip network call cleanly
+      const nativeShell = isNativeShell();
+      const nativeRt = getNativeRefreshToken();
+      if (nativeShell && (!getApiBaseUrl() || !nativeRt)) {
+        if (active) setBooting(false);
+        return;
+      }
+
       try {
-        const res = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
-          method: 'POST',
-          credentials: 'include',
-        });
+        const res = await fetch(
+          resolveApiUrl('/api/v1/auth/refresh'),
+          nativeShell
+            ? {
+                method: 'POST',
+                credentials: 'omit',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ refreshToken: nativeRt }),
+              }
+            : {
+                method: 'POST',
+                credentials: 'include',
+              },
+        );
         if (res.ok && active) {
           const data = (await res.json()) as {
             accessToken: string;
+            refreshToken?: string;
             user: UserProfile;
             workspaces: WorkspaceSummary[];
           };
-          setPasswordSessionToken(data.accessToken);
+          setPasswordSessionToken(data.accessToken, data.refreshToken);
           setUser(data.user);
           setWorkspaces(data.workspaces);
           setActiveWorkspaceId((prev) => prev ?? data.workspaces[0]?.id ?? null);
+        } else if (nativeShell) {
+          setNativeRefreshToken(null);
         }
       } catch {
-        // No active cookie session
+        // No active session
       } finally {
         if (active) setBooting(false);
       }
@@ -195,7 +221,7 @@ export default function App() {
     setWorkspaces([]);
     setActiveWorkspaceId(null);
     setDashboardData(null);
-    setActiveSection('dashboard');
+    setActiveSection('telegram-storage');
   };
 
   if (publicShareToken) {
@@ -219,7 +245,7 @@ export default function App() {
           setUser(authedUser);
           setWorkspaces(wsList);
           setActiveWorkspaceId(defaultTenantId ?? wsList[0]?.id ?? null);
-          setActiveSection('dashboard');
+          setActiveSection('telegram-storage');
         }}
       />
     );
@@ -269,10 +295,6 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-2 text-sm min-w-0 truncate">
-              <span className="text-slate-500 dark:text-slate-400 truncate">
-                {activeWorkspace?.name ?? 'Workspace'}
-              </span>
-              <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
               <span className="font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                 {SECTION_LABELS[activeSection]}
               </span>

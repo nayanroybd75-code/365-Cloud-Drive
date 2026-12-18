@@ -2,16 +2,24 @@ import { firebaseAuth } from '../../lib/firebase.ts';
 import {
   detectClientPlatform,
   detectDefaultDeviceName,
+  getApiBaseUrl,
+  getNativeRefreshToken,
+  isAiStudioPreviewUrl,
+  isNativeShell,
   resolveApiUrl,
+  setNativeRefreshToken,
 } from './platform.ts';
 
 // Strictly in-memory token store (never written to localStorage/sessionStorage)
 let memoryAccessToken: string | null = null;
 let activeAuthMode: 'firebase' | 'password' | null = null;
 
-export function setPasswordSessionToken(token: string | null) {
+export function setPasswordSessionToken(token: string | null, nativeRefreshToken?: string | null) {
   memoryAccessToken = token;
   activeAuthMode = token ? 'password' : null;
+  if (nativeRefreshToken !== undefined) {
+    setNativeRefreshToken(nativeRefreshToken);
+  }
 }
 
 export function setFirebaseAuthMode() {
@@ -22,6 +30,49 @@ export function setFirebaseAuthMode() {
 export function clearAuthTokens() {
   memoryAccessToken = null;
   activeAuthMode = null;
+  setNativeRefreshToken(null);
+}
+
+function getFetchCredentials(): RequestCredentials {
+  return isNativeShell() ? 'omit' : 'include';
+}
+
+function assertNativeServerConfigured(): void {
+  if (!isNativeShell()) return;
+  const base = getApiBaseUrl();
+  if (!base) {
+    throw new ApiError(
+      'Server URL is not set. Enter your published 365 Cloud Drive HTTPS URL (or http://localhost:3000 for local testing) in the Server Connection box below and click Test.',
+      0,
+    );
+  }
+  if (isAiStudioPreviewUrl(base)) {
+    throw new ApiError(
+      'AI Studio preview URLs (ais-dev / ais-pre) require a browser Google login and block Windows/Android apps. Publish your app to a public Cloud Run URL or connect your VPS / http://localhost:3000 server instead.',
+      0,
+    );
+  }
+}
+
+async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    const base = getApiBaseUrl();
+    if (isNativeShell()) {
+      const targetLabel = base || 'configured server';
+      throw new ApiError(
+        `Cannot connect to ${targetLabel}. Verify that your 365 Cloud Drive server is running, publicly reachable over HTTPS (or http://localhost:3000 on this PC), and not behind a browser-only preview proxy.`,
+        0,
+      );
+    }
+    throw new ApiError(
+      err instanceof Error && err.message && err.message !== 'Failed to fetch'
+        ? err.message
+        : 'Network error: unable to reach the 365 Cloud Drive server. Please check your connection and try again.',
+      0,
+    );
+  }
 }
 
 async function resolveBearerToken(): Promise<string | null> {
@@ -57,6 +108,8 @@ export async function apiRequest<T>(
     extraHeaders?: Record<string, string>;
   } = {},
 ): Promise<T> {
+  assertNativeServerConfigured();
+
   const headers = new Headers();
   headers.set('X-Device-Type', detectClientPlatform());
   headers.set('X-Device-Name', detectDefaultDeviceName());
@@ -80,11 +133,12 @@ export async function apiRequest<T>(
   }
 
   const targetUrl = resolveApiUrl(path);
+  const credentials = getFetchCredentials();
   const doFetch = () =>
-    fetch(targetUrl, {
+    safeFetch(targetUrl, {
       method: options.method ?? 'GET',
       headers,
-      credentials: 'include',
+      credentials,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
 
@@ -92,26 +146,60 @@ export async function apiRequest<T>(
 
   // Attempt single automatic token rotation if password access token expired
   if (response.status === 401 && activeAuthMode === 'password' && !options.skipAuth) {
-    const refreshRes = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
-      method: 'POST',
-      credentials: 'include',
-    });
-    if (refreshRes.ok) {
-      const refreshed = (await refreshRes.json()) as { accessToken?: string };
-      if (refreshed.accessToken) {
-        memoryAccessToken = refreshed.accessToken;
-        headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
-        response = await doFetch();
+    const nativeRt = getNativeRefreshToken();
+    const refreshInit: RequestInit = isNativeShell()
+      ? {
+          method: 'POST',
+          credentials: 'omit',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: nativeRt || '' }),
+        }
+      : {
+          method: 'POST',
+          credentials: 'include',
+        };
+
+    if (!isNativeShell() || nativeRt) {
+      try {
+        const refreshRes = await safeFetch(resolveApiUrl('/api/v1/auth/refresh'), refreshInit);
+        if (refreshRes.ok) {
+          const refreshed = (await refreshRes.json()) as {
+            accessToken?: string;
+            refreshToken?: string;
+          };
+          if (refreshed.accessToken) {
+            memoryAccessToken = refreshed.accessToken;
+            if (refreshed.refreshToken) {
+              setNativeRefreshToken(refreshed.refreshToken);
+            }
+            headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
+            response = await doFetch();
+          }
+        }
+      } catch {
+        // Proceed with original 401 response
       }
     }
   }
 
   const text = await response.text();
-  const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!response.ok) {
+        throw new ApiError(
+          `Server returned unexpected response (HTTP ${response.status}). Make sure the Server URL points to your live 365 Cloud Drive backend.`,
+          response.status,
+        );
+      }
+    }
+  }
 
   if (!response.ok) {
     throw new ApiError(
-      typeof data['error'] === 'string' ? data['error'] : 'Request failed.',
+      typeof data['error'] === 'string' ? data['error'] : `Request failed (HTTP ${response.status}).`,
       response.status,
       data['details'] as Record<string, string[]> | undefined,
     );
@@ -134,6 +222,7 @@ export async function uploadFileWithProgress(params: {
   }[];
   failed: { name: string; error: string }[];
 }> {
+  assertNativeServerConfigured();
   const token = await resolveBearerToken();
   const query = params.folderId ? `?folderId=${encodeURIComponent(params.folderId)}` : '';
   const url = resolveApiUrl(`/api/v1/uploads${query}`);
@@ -141,7 +230,7 @@ export async function uploadFileWithProgress(params: {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url, true);
-    xhr.withCredentials = true;
+    xhr.withCredentials = !isNativeShell();
     xhr.setRequestHeader('X-Tenant-Id', params.tenantId);
     xhr.setRequestHeader('X-Device-Type', detectClientPlatform());
     if (token) {
@@ -190,6 +279,7 @@ export async function uploadFileVersion(params: {
   tenantId: string;
   changeNote?: string;
 }): Promise<void> {
+  assertNativeServerConfigured();
   const token = await resolveBearerToken();
   const headers = new Headers();
   headers.set('X-Tenant-Id', params.tenantId);
@@ -206,12 +296,12 @@ export async function uploadFileVersion(params: {
   const query = params.changeNote?.trim()
     ? `?changeNote=${encodeURIComponent(params.changeNote.trim())}`
     : '';
-  const res = await fetch(
+  const res = await safeFetch(
     resolveApiUrl(`/api/v1/files/${encodeURIComponent(params.fileId)}/versions${query}`),
     {
       method: 'POST',
       headers,
-      credentials: 'include',
+      credentials: getFetchCredentials(),
       body: formData,
     },
   );
@@ -226,6 +316,7 @@ export async function fetchAuthenticatedBlob(params: {
   tenantId: string;
   inline?: boolean;
 }): Promise<{ blob: Blob; contentType: string }> {
+  assertNativeServerConfigured();
   const token = await resolveBearerToken();
   const headers = new Headers();
   headers.set('X-Tenant-Id', params.tenantId);
@@ -236,7 +327,7 @@ export async function fetchAuthenticatedBlob(params: {
   const url = resolveApiUrl(
     `/api/v1/downloads/${encodeURIComponent(params.fileId)}${params.inline ? '?inline=1' : ''}`,
   );
-  const res = await fetch(url, { headers, credentials: 'include' });
+  const res = await safeFetch(url, { headers, credentials: getFetchCredentials() });
   if (!res.ok) {
     let msg = 'Failed to download file.';
     try {
@@ -259,6 +350,7 @@ export async function uploadVaultFile(params: {
   tenantId: string;
   vaultToken: string;
 }): Promise<void> {
+  assertNativeServerConfigured();
   const token = await resolveBearerToken();
   const headers = new Headers();
   headers.set('X-Tenant-Id', params.tenantId);
@@ -269,10 +361,10 @@ export async function uploadVaultFile(params: {
   }
   const formData = new FormData();
   formData.append('file', params.file, params.file.name);
-  const res = await fetch(resolveApiUrl('/api/v1/vault/upload'), {
+  const res = await safeFetch(resolveApiUrl('/api/v1/vault/upload'), {
     method: 'POST',
     headers,
-    credentials: 'include',
+    credentials: getFetchCredentials(),
     body: formData,
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -287,6 +379,7 @@ export async function fetchVaultBlob(params: {
   vaultToken: string;
   inline?: boolean;
 }): Promise<{ blob: Blob; contentType: string }> {
+  assertNativeServerConfigured();
   const token = await resolveBearerToken();
   const headers = new Headers();
   headers.set('X-Tenant-Id', params.tenantId);
@@ -298,7 +391,7 @@ export async function fetchVaultBlob(params: {
   const url = resolveApiUrl(
     `/api/v1/vault/files/${encodeURIComponent(params.fileId)}/content${params.inline ? '?inline=1' : ''}`,
   );
-  const res = await fetch(url, { headers, credentials: 'include' });
+  const res = await safeFetch(url, { headers, credentials: getFetchCredentials() });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new ApiError(data.error || 'Failed to decrypt Private Vault file.', res.status);

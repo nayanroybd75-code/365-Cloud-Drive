@@ -1,6 +1,6 @@
 param(
-  [Parameter(Mandatory = $true)]
-  [string]$ApiUrl
+  [Parameter(Mandatory = $false)]
+  [string]$ApiUrl = "https://365clouddrive.ai.studio"
 )
 
 $ErrorActionPreference = "Stop"

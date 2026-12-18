@@ -200,30 +200,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {data.tenant.name}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            {data.tenant.type === 'company' ? 'Company Workspace' : 'Personal Workspace'}
-            <span className="mx-2" aria-hidden="true">·</span>
-            {data.tenant.roleName}
-            <span className="mx-2" aria-hidden="true">·</span>
-            Plan:{' '}
-            {subscription?.planCode
-              ? subscription.planCode.charAt(0).toUpperCase() + subscription.planCode.slice(1)
-              : 'Free'}
-            <span className="mx-2" aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
               {metrics.totalFiles.toLocaleString()} files · {metrics.totalFolders.toLocaleString()} folders
+            </span>
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span>
+              Telegram:{' '}
+              {data.storageSummary?.activeProvider === 'telegram'
+                ? 'Connected'
+                : 'Not Connected'}
             </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('native-apps')}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Laptop className="w-3.5 h-3.5" />
-            <span>Windows &amp; Android Apps</span>
-          </button>
           <button
             type="button"
             onClick={() => onNavigate('private-vault')}
@@ -235,7 +225,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('telegram-storage')}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Send className="w-3.5 h-3.5" />
             <span>Telegram Storage</span>
@@ -392,13 +382,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Backup &amp; Sync</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('billing')}
-              className="font-medium text-slate-700 dark:text-slate-300 hover:underline whitespace-nowrap"
-            >
-              Upgrade Quota
             </button>
           </div>
         </div>

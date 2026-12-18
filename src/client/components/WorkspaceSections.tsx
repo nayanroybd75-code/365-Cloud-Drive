@@ -110,6 +110,10 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
   // Settings form
   const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   useEffect(() => {
     setWorkspaceNameInput(workspace.name);
@@ -208,12 +212,52 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
         body: { name: workspaceNameInput },
       });
       await onWorkspaceUpdated();
-      setFeedback('Workspace settings saved to PostgreSQL.');
+      setFeedback('Drive settings saved successfully.');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to update workspace settings.');
+      setError(err instanceof ApiError ? err.message : 'Failed to update settings.');
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setFeedback(null);
+    if (newPasswordInput.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      setError('New password and confirmation do not match.');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await apiRequest('/api/v1/auth/change-password', {
+        method: 'POST',
+        body: {
+          currentPassword: currentPasswordInput,
+          newPassword: newPasswordInput,
+        },
+      });
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setFeedback('Account password updated successfully.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to update password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleResetLocalSession = () => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('cd365_api_server_url');
+      window.localStorage.removeItem('cd365_theme');
+    }
+    onForceSignedOut();
   };
 
   // Phase 2 + 3 + 5 Interactive File Manager
@@ -726,16 +770,16 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
       <div className="space-y-6 max-w-2xl">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Workspace &amp; Account Settings
+            Settings
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Manage workspace identity, appearance, and language preferences
+            Manage your account, password, Telegram connection, and app preferences
           </p>
         </div>
 
         {feedback && (
           <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-            <Check className="w-4 h-4" />
+            <Check className="w-4 h-4 shrink-0" />
             <span>{feedback}</span>
           </div>
         )}
@@ -745,20 +789,32 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
           </div>
         )}
 
+        {/* Account & Drive Name */}
         <form
           onSubmit={handleSaveSettings}
           className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4"
         >
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Workspace Profile
+            Account &amp; Drive Profile
           </h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <p className="text-slate-500 dark:text-slate-400">Account Name</p>
+              <p className="font-medium text-slate-900 dark:text-white mt-0.5">{user.fullName}</p>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <p className="text-slate-500 dark:text-slate-400">Email</p>
+              <p className="font-medium text-slate-900 dark:text-white mt-0.5 truncate">{user.email}</p>
+            </div>
+          </div>
 
           <div className="space-y-1.5">
             <label
               htmlFor="ws-name"
               className="block text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              Workspace Name
+              Drive Name
             </label>
             <input
               id="ws-name"
@@ -772,31 +828,120 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
             />
           </div>
 
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Slug: <code className="font-mono">{workspace.slug}</code> · Role: {workspace.role.name}
-          </div>
-
           {canEditWorkspace && (
             <button
               type="submit"
               disabled={savingSettings}
               className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors disabled:opacity-60"
             >
-              {savingSettings ? 'Saving...' : 'Save Workspace Name'}
+              {savingSettings ? 'Saving...' : 'Save Changes'}
             </button>
           )}
         </form>
 
+        {/* Change / Reset Password */}
+        <form
+          onSubmit={handleChangePassword}
+          className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4"
+        >
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Change Password
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Update your sign-in password securely
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label htmlFor="cur-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Current Password
+              </label>
+              <input
+                id="cur-pass"
+                type="password"
+                required
+                value={currentPasswordInput}
+                onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                placeholder="Enter current password"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="new-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  New Password
+                </label>
+                <input
+                  id="new-pass"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  placeholder="Min 8 characters"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="confirm-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Confirm New Password
+                </label>
+                <input
+                  id="confirm-pass"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPasswordInput}
+                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                  placeholder="Repeat new password"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingPassword}
+            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors disabled:opacity-60"
+          >
+            {savingPassword ? 'Updating...' : 'Update Password'}
+          </button>
+        </form>
+
+        {/* Telegram & Appearance */}
         <div className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Appearance &amp; Localization
+            Preferences &amp; Reset
           </h2>
 
           <div className="flex items-center justify-between gap-4">
             <div>
+              <p className="text-sm font-medium text-slate-900 dark:text-white">Telegram Connection</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {activeStorageProvider === 'telegram'
+                  ? `Connected (${defaultDestinationTitle || 'Active destination'})`
+                  : 'Connect your Telegram account for cloud storage'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('telegram-storage')}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-700 hover:bg-blue-800 text-white whitespace-nowrap"
+            >
+              Manage Telegram
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <div>
               <p className="text-sm font-medium text-slate-900 dark:text-white">Theme Mode</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Switch between light and dark enterprise palettes
+                Switch between light and dark mode
               </p>
             </div>
             <button
@@ -810,22 +955,18 @@ export const WorkspaceSections: React.FC<WorkspaceSectionsProps> = ({
 
           <div className="flex items-center justify-between gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
             <div>
-              <p className="text-sm font-medium text-slate-900 dark:text-white">Language</p>
+              <p className="text-sm font-medium text-slate-900 dark:text-white">Reset App Session</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                English default with extensible i18n dictionary architecture
+                Clear local cache and sign out on this device
               </p>
             </div>
-            <select
-              aria-label="Language"
-              defaultValue="en"
-              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            <button
+              type="button"
+              onClick={handleResetLocalSession}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap"
             >
-              {LOCALES.map((loc) => (
-                <option key={loc.code} value={loc.code}>
-                  {loc.label}
-                </option>
-              ))}
-            </select>
+              Reset &amp; Sign Out
+            </button>
           </div>
         </div>
       </div>

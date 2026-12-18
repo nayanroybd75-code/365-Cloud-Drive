@@ -21,6 +21,7 @@ import vaultRoutes from './modules/vault/vault.routes.ts';
 
 function isAllowedClientOrigin(origin: string): boolean {
   const staticAllowed = new Set([
+    'https://365clouddrive.ai.studio',
     'tauri://localhost',
     'http://tauri.localhost',
     'https://tauri.localhost',

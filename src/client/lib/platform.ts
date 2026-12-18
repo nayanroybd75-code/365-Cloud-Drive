@@ -1,6 +1,7 @@
 export type ClientPlatform = 'windows' | 'android' | 'ios' | 'web';
 
 const SERVER_URL_STORAGE_KEY = 'cd365_api_server_url';
+const NATIVE_REFRESH_TOKEN_KEY = 'cd365_native_rt';
 
 interface NativeWindowHints {
   __TAURI__?: unknown;
@@ -30,6 +31,17 @@ export function detectClientPlatform(): ClientPlatform {
 
 export function isNativeShell(): boolean {
   return detectClientPlatform() !== 'web';
+}
+
+export function isAiStudioPreviewUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return /^ais-(dev|pre)-[a-z0-9-]+\.run\.app$/i.test(host);
+  } catch {
+    return false;
+  }
 }
 
 export function detectDefaultDeviceName(): string {
@@ -68,28 +80,29 @@ export function normalizeServerUrl(raw: string): string {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 
+export const BUILT_IN_API_BASE_URL = 'https://365clouddrive.ai.studio';
+
 export function getApiBaseUrl(): string {
-  if (typeof window !== 'undefined') {
-    const saved = window.localStorage.getItem(SERVER_URL_STORAGE_KEY)?.trim();
-    if (saved) {
-      return saved.replace(/\/+$/, '');
-    }
+  // Web clients communicate directly with their own origin
+  if (!isNativeShell()) {
+    return '';
   }
 
-  const envUrl = (import.meta.env['VITE_API_BASE_URL'] as string | undefined)?.trim();
-  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+  // Must use static dot-access so Vite replaces VITE_API_BASE_URL at build time
+  const envUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (envUrl && /^https?:\/\//i.test(envUrl) && !isAiStudioPreviewUrl(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }
 
-  return '';
+  return BUILT_IN_API_BASE_URL;
 }
 
 export function setApiBaseUrl(rawUrl: string): string {
-  if (typeof window === 'undefined') return '';
+  if (typeof window === 'undefined') return BUILT_IN_API_BASE_URL;
   const cleaned = rawUrl.trim();
   if (!cleaned) {
     window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
-    return '';
+    return BUILT_IN_API_BASE_URL;
   }
   const normalized = normalizeServerUrl(cleaned);
   window.localStorage.setItem(SERVER_URL_STORAGE_KEY, normalized);
@@ -101,4 +114,23 @@ export function resolveApiUrl(path: string): string {
   const base = getApiBaseUrl();
   if (!base) return path;
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+/**
+ * Native shells (Tauri Windows / Capacitor Android) cannot reliably store
+ * cross-origin HttpOnly cookies. Refresh tokens are only persisted on native
+ * shells; web browsers strictly rely on HttpOnly cookies.
+ */
+export function getNativeRefreshToken(): string | null {
+  if (typeof window === 'undefined' || !isNativeShell()) return null;
+  return window.localStorage.getItem(NATIVE_REFRESH_TOKEN_KEY);
+}
+
+export function setNativeRefreshToken(token: string | null): void {
+  if (typeof window === 'undefined' || !isNativeShell()) return;
+  if (!token) {
+    window.localStorage.removeItem(NATIVE_REFRESH_TOKEN_KEY);
+  } else {
+    window.localStorage.setItem(NATIVE_REFRESH_TOKEN_KEY, token);
+  }
 }

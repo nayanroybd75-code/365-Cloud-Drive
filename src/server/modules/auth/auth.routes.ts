@@ -658,6 +658,62 @@ router.post('/password-reset/request', authRateLimiter, async (req: Request, res
   });
 });
 
+// POST /api/v1/auth/change-password
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
+});
+
+router.post('/change-password', requireAuth, authRateLimiter, async (req: AuthRequest, res: Response) => {
+  try {
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Validation failed.',
+      });
+      return;
+    }
+
+    const { currentPassword, newPassword } = parsed.data;
+    const [existingUser] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, req.authUser!.id), isNull(users.deletedAt)))
+      .limit(1);
+
+    if (!existingUser) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+
+    if (existingUser.passwordHash && !verifyPassword(currentPassword, existingUser.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+
+    const updatedHash = hashPassword(newPassword);
+    await db
+      .update(users)
+      .set({ passwordHash: updatedHash, updatedAt: new Date() })
+      .where(eq(users.id, existingUser.id));
+
+    const meta = extractRequestMeta(req);
+    await recordAuditLog({
+      actorUserId: existingUser.id,
+      action: 'auth.password_changed',
+      resourceType: 'user',
+      resourceId: existingUser.id,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    res.json({ success: true, message: 'Password updated successfully.' });
+  } catch (error) {
+    console.error('Change password error:', error);
+    res.status(500).json({ error: 'Unable to update password right now.' });
+  }
+});
+
 // GET /api/v1/auth/me
 router.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {
   try {

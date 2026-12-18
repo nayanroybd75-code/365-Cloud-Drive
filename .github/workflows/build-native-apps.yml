@@ -12,14 +12,14 @@ on:
       api_base_url:
         description: '365 Cloud Drive HTTPS Server URL'
         required: false
-        default: 'https://ais-pre-whvwydsm462iyjdyvge3vv-1048130492577.asia-southeast1.run.app'
+        default: 'https://365clouddrive.ai.studio'
         type: string
 
 permissions:
   contents: write
 
 env:
-  DEFAULT_API_URL: 'https://ais-pre-whvwydsm462iyjdyvge3vv-1048130492577.asia-southeast1.run.app'
+  DEFAULT_API_URL: 'https://365clouddrive.ai.studio'
 
 jobs:
   build-windows:

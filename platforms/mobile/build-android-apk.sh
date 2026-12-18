@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-API_URL="${1:-${VITE_API_BASE_URL:-}}"
-if [ -z "$API_URL" ]; then
-  echo "Usage: ./build-android-apk.sh https://your-365-cloud-server.com"
-  exit 1
-fi
+API_URL="${1:-${VITE_API_BASE_URL:-https://365clouddrive.ai.studio}}"
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 export VITE_API_BASE_URL="${API_URL%/}"
