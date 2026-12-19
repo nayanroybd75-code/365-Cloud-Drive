@@ -15,6 +15,8 @@ import {
 import {
   apiRequest,
   ApiError,
+  createDownloadTicketUrl,
+  downloadFileReliably,
   fetchAuthenticatedBlob,
   formatBytes,
   formatDateTime,
@@ -171,14 +173,13 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ workspace, onStorageMu
   const activeItem =
     activeIndex !== null && data?.items[activeIndex] ? data.items[activeIndex] : null;
 
-  // Load full media for Lightbox (photo or streaming video)
+  // Load full media for Lightbox (photo or Range-streamed video via signed ticket)
   useEffect(() => {
     if (!activeItem) {
       setLightboxMediaUrl(null);
       return;
     }
     let cancelled = false;
-    let createdUrl: string | null = null;
 
     if (activeItem.mediaKind === 'photo' && thumbUrlsRef.current[activeItem.id]) {
       setLightboxMediaUrl(thumbUrlsRef.current[activeItem.id]);
@@ -189,14 +190,13 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ workspace, onStorageMu
     setLightboxLoading(true);
     void (async () => {
       try {
-        const { blob } = await fetchAuthenticatedBlob({
+        const ticket = await createDownloadTicketUrl({
           fileId: activeItem.id,
           tenantId: workspace.id,
           inline: true,
         });
         if (cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
-        setLightboxMediaUrl(createdUrl);
+        setLightboxMediaUrl(ticket.url);
       } catch {
         if (!cancelled) setLightboxMediaUrl(null);
       } finally {
@@ -206,7 +206,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ workspace, onStorageMu
 
     return () => {
       cancelled = true;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [activeItem, workspace.id]);
 
@@ -246,19 +245,13 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ workspace, onStorageMu
 
   const handleDownload = async (item: GalleryItem) => {
     try {
-      const { blob } = await fetchAuthenticatedBlob({
+      await downloadFileReliably({
         fileId: item.id,
+        fileName: item.name,
+        sizeBytes: item.sizeBytes,
+        mimeType: item.mimeType,
         tenantId: workspace.id,
-        inline: false,
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = item.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Download failed.');
     }

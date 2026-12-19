@@ -31,11 +31,28 @@ const SAFE_INLINE_MIMES = new Set([
   'image/webp',
   'application/pdf',
   'text/plain',
+  'text/csv',
+  'application/json',
   'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+  'video/x-m4v',
+  'video/x-matroska',
   'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/flac',
+  'audio/webm',
   'audio/wav',
   'audio/ogg',
 ]);
+
+const DEFAULT_SHARE_RANGE_BYTES = 4 * 1024 * 1024;
+const MAX_SHARE_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 const shareUnlockSecret =
   process.env['JWT_SECRET'] ||
@@ -68,8 +85,10 @@ function verifyShareUnlockToken(token: string | undefined, expectedLinkId: strin
   }
 }
 
-function sanitizeHeaderFilename(name: string): string {
-  return name.replace(/["\\\r\n]/g, '_').slice(0, 180) || 'download';
+function encodeShareDispositionFilename(name: string): string {
+  const safe = name.replace(/["\\\r\n]/g, '_').slice(0, 180) || 'download';
+  const asciiFallback = safe.replace(/[^\x20-\x7e]/g, '_');
+  return `filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
 }
 
 const createPermissionSchema = z
@@ -953,8 +972,7 @@ router.post('/public/:token/unlock', unlockRateLimiter, async (req: Request, res
   }
 });
 
-// GET /api/v1/sharing/public/:token/download
-router.get('/public/:token/download', publicRateLimiter, async (req: Request, res: Response) => {
+async function handlePublicShareStream(req: Request, res: Response, isHead: boolean): Promise<void> {
   try {
     const token = req.params['token']?.trim();
     if (!token || token.length < 16) {
@@ -1025,18 +1043,84 @@ router.get('/public/:token/download', publicRateLimiter, async (req: Request, re
       return;
     }
 
+    const totalKnownBytes = Number(targetFile.sizeBytes);
+    const isSafeInline = inline && SAFE_INLINE_MIMES.has(targetFile.mimeType.toLowerCase());
+    const contentDisposition = `${isSafeInline ? 'inline' : 'attachment'}; ${encodeShareDispositionFilename(targetFile.name)}`;
+
+    if (isHead) {
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', isSafeInline ? targetFile.mimeType : 'application/octet-stream');
+      res.setHeader('Content-Disposition', contentDisposition);
+      if (totalKnownBytes > 0) {
+        res.setHeader('Content-Length', String(totalKnownBytes));
+      }
+      res.status(200).end();
+      return;
+    }
+
+    let rangeStart: number | undefined;
+    let rangeEnd: number | undefined;
+    const rangeHeader = typeof req.headers['range'] === 'string' ? req.headers['range'] : '';
+
+    if (rangeHeader && rangeHeader.startsWith('bytes=') && totalKnownBytes > 0) {
+      const [rawStart, rawEnd] = rangeHeader.slice(6).split('-');
+      let parsedStart: number;
+      let parsedEnd: number;
+
+      if (!rawStart && rawEnd) {
+        const suffix = Number.parseInt(rawEnd, 10);
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          res.setHeader('Content-Range', `bytes */${totalKnownBytes}`);
+          res.status(416).json({ error: 'Requested byte range is not satisfiable.' });
+          return;
+        }
+        parsedStart = Math.max(0, totalKnownBytes - Math.min(suffix, MAX_SHARE_RESPONSE_BYTES));
+        parsedEnd = totalKnownBytes - 1;
+      } else {
+        parsedStart = rawStart ? Number.parseInt(rawStart, 10) : 0;
+        const requestedEnd = rawEnd
+          ? Number.parseInt(rawEnd, 10)
+          : parsedStart + DEFAULT_SHARE_RANGE_BYTES - 1;
+        parsedEnd = Math.min(
+          requestedEnd,
+          parsedStart + MAX_SHARE_RESPONSE_BYTES - 1,
+          totalKnownBytes - 1,
+        );
+      }
+
+      if (
+        !Number.isFinite(parsedStart) ||
+        !Number.isFinite(parsedEnd) ||
+        parsedStart < 0 ||
+        parsedStart >= totalKnownBytes ||
+        parsedEnd < parsedStart
+      ) {
+        res.setHeader('Content-Range', `bytes */${totalKnownBytes}`);
+        res.status(416).json({ error: 'Requested byte range is not satisfiable.' });
+        return;
+      }
+      rangeStart = parsedStart;
+      rangeEnd = Math.min(parsedEnd, totalKnownBytes - 1);
+    } else if (isSafeInline && totalKnownBytes > MAX_SHARE_RESPONSE_BYTES) {
+      rangeStart = 0;
+      rangeEnd = DEFAULT_SHARE_RANGE_BYTES - 1;
+    }
+
     const adapter = getStorageAdapter(targetFile.storageProvider);
-    const { stream, sizeBytes } = await adapter.getReadStream({
+    const readHandle = await adapter.getReadStream({
       tenantId: link.tenantId,
       fileId: targetFile.id,
       storageKey: targetFile.telegramFileId || `${link.tenantId}/${targetFile.id}.bin`,
       telegramConnectionId: targetFile.telegramConnectionId,
       telegramChatId: targetFile.telegramChatId,
       telegramMessageId: targetFile.telegramMessageId,
+      start: rangeStart,
+      end: rangeEnd,
     });
 
-    // Atomically increment downloadCount when downloading (or viewing single file)
-    if (!inline) {
+    // Count chunked downloads once (when starting at byte 0 or non-ranged)
+    if (!inline && (rangeStart === undefined || rangeStart === 0)) {
       await db
         .update(sharedLinks)
         .set({
@@ -1046,22 +1130,30 @@ router.get('/public/:token/download', publicRateLimiter, async (req: Request, re
         .where(eq(sharedLinks.id, link.id));
     }
 
-    const isSafeInline = inline && SAFE_INLINE_MIMES.has(targetFile.mimeType);
-    const safeName = sanitizeHeaderFilename(targetFile.name);
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader(
-      'Content-Type',
-      isSafeInline ? targetFile.mimeType : 'application/octet-stream',
-    );
-    res.setHeader(
-      'Content-Disposition',
-      `${isSafeInline ? 'inline' : 'attachment'}; filename="${safeName}"`,
-    );
-    if (sizeBytes > 0) {
-      res.setHeader('Content-Length', String(sizeBytes));
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Type', isSafeInline ? targetFile.mimeType : 'application/octet-stream');
+    res.setHeader('Content-Disposition', contentDisposition);
+    if (readHandle.sizeBytes > 0) {
+      res.setHeader('Content-Length', String(readHandle.sizeBytes));
     }
 
-    stream.on('error', (err) => {
+    if (readHandle.isPartial && rangeStart !== undefined && rangeEnd !== undefined) {
+      const total = readHandle.totalSizeBytes ?? totalKnownBytes;
+      res.setHeader('Content-Range', `bytes ${rangeStart}-${rangeEnd}/${total}`);
+      res.status(206);
+    }
+
+    const onClientClose = () => {
+      if (!readHandle.stream.destroyed) {
+        readHandle.stream.destroy();
+      }
+    };
+    res.on('close', onClientClose);
+
+    readHandle.stream.on('error', (err) => {
+      res.off('close', onClientClose);
       console.error('Public share stream error:', err);
       if (!res.headersSent) {
         res.status(502).json({ error: 'Failed to stream shared file.' });
@@ -1070,13 +1162,27 @@ router.get('/public/:token/download', publicRateLimiter, async (req: Request, re
       }
     });
 
-    stream.pipe(res);
+    readHandle.stream.on('end', () => {
+      res.off('close', onClientClose);
+    });
+
+    readHandle.stream.pipe(res);
   } catch (error) {
     console.error('Public share download failed:', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Failed to download shared file.' });
     }
   }
+}
+
+// HEAD /api/v1/sharing/public/:token/download
+router.head('/public/:token/download', publicRateLimiter, (req: Request, res: Response) => {
+  void handlePublicShareStream(req, res, true);
+});
+
+// GET /api/v1/sharing/public/:token/download
+router.get('/public/:token/download', publicRateLimiter, (req: Request, res: Response) => {
+  void handlePublicShareStream(req, res, false);
 });
 
 export default router;

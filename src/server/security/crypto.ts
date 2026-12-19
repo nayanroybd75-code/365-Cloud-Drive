@@ -203,3 +203,70 @@ export function redactMetadata(
   }
   return sanitized;
 }
+
+export function signScopedToken<T extends Record<string, unknown>>(
+  purpose: string,
+  payload: T,
+  expiresInSeconds?: number,
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const fullPayload = {
+    ...payload,
+    _p: purpose,
+    iat: now,
+    ...(expiresInSeconds !== undefined ? { exp: now + expiresInSeconds } : {}),
+  };
+  const body = base64UrlEncode(JSON.stringify(fullPayload));
+  const sig = base64UrlEncode(
+    crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(`${purpose}.${body}`)
+      .digest(),
+  );
+  return `${body}.${sig}`;
+}
+
+export function verifyScopedToken<T extends Record<string, unknown>>(
+  purpose: string,
+  token: string,
+): (T & { _p: string; iat: number; exp?: number }) | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [body, sig] = parts;
+    if (!body || !sig) return null;
+    const expectedSig = base64UrlEncode(
+      crypto
+        .createHmac('sha256', getSessionSecret())
+        .update(`${purpose}.${body}`)
+        .digest(),
+    );
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    const decoded = JSON.parse(base64UrlDecode(body)) as T & {
+      _p?: string;
+      iat?: number;
+      exp?: number;
+    };
+    if (decoded._p !== purpose || typeof decoded.iat !== 'number') {
+      return null;
+    }
+    if (typeof decoded.exp === 'number' && decoded.exp <= Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return decoded as T & { _p: string; iat: number; exp?: number };
+  } catch {
+    return null;
+  }
+}
+
+export function deriveScopedKeyHex(purpose: string, subject: string): string {
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`${purpose}:${subject}`)
+    .digest('hex');
+}
+

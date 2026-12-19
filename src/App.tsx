@@ -317,7 +317,7 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Compact Frosted Glass Top Bar */}
-        <header className="h-14 sm:h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-white/50 dark:border-white/10 glass-bar flex items-center justify-between gap-3 sticky top-0 z-20">
+        <header className="h-14 sm:h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/10 glass-bar flex items-center justify-between gap-3 sticky top-0 z-30 shadow-xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -344,7 +344,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((prev) => !prev)}
               aria-label="Toggle theme"
-              className="min-w-[40px] min-h-[40px] rounded-xl border border-white/60 dark:border-white/15 bg-white/60 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors flex items-center justify-center"
+              className="min-w-[40px] min-h-[40px] rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors flex items-center justify-center"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -353,7 +353,7 @@ export default function App() {
               type="button"
               onClick={handleSignOut}
               aria-label="Sign Out"
-              className="min-h-[40px] px-3 py-2 text-xs font-medium rounded-xl border border-white/60 dark:border-white/15 bg-white/60 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[40px] px-3 py-2 text-xs font-medium rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -362,7 +362,7 @@ export default function App() {
         </header>
 
         {/* Main Workspace Viewport (with bottom padding for iPhone/Android tab bar) */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-[1360px] w-full mx-auto min-w-0">
           {activeSection === 'super-admin' && user.isSuperAdmin ? (
             <AdminView />
           ) : activeSection === 'dashboard' ? (

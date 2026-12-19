@@ -3,7 +3,7 @@ import { Copy, Check, Download, ExternalLink, Lock, Trash2, Users, Share2 } from
 import {
   apiRequest,
   ApiError,
-  fetchAuthenticatedBlob,
+  downloadFileReliably,
   formatBytes,
   formatDateTime,
 } from '../lib/api.ts';
@@ -138,16 +138,11 @@ export const SharingView: React.FC<SharingViewProps> = ({ mode, workspace }) => 
 
   const handleDownloadSharedFile = async (fileId: string, fileName: string) => {
     try {
-      const { blob } = await fetchAuthenticatedBlob({
+      await downloadFileReliably({
         fileId,
+        fileName,
         tenantId: workspace.id,
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      a.click();
-      URL.revokeObjectURL(url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Download failed.');
     }

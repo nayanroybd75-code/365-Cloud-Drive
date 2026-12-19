@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Link2, Lock, Trash2, Users, X } from 'lucide-react';
+import { Check, Copy, Link2, Lock, Share2, Trash2, Users, X } from 'lucide-react';
 import { apiRequest, ApiError, formatDateTime } from '../lib/api.ts';
 import { buildPublicShareUrl } from '../lib/platform.ts';
 import type { WorkspaceSummary } from '../types/index.ts';
@@ -161,13 +161,36 @@ export const ShareModal: React.FC<ShareModalProps> = ({ open, target, workspace,
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // ignore
+      // Fallback for older browsers / HTTP contexts
+      const input = document.createElement('input');
+      input.value = createdUrl;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      input.remove();
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     }
   };
 
+  const handleNativeShare = async () => {
+    if (!createdUrl || typeof navigator === 'undefined' || !navigator.share) return;
+    try {
+      await navigator.share({
+        title: target.name,
+        text: `Shared via 365 Cloud Drive: ${target.name}`,
+        url: createdUrl,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4">
+      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
@@ -293,25 +316,37 @@ export const ShareModal: React.FC<ShareModalProps> = ({ open, target, workspace,
               </button>
 
               {createdUrl && (
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-950/80 border border-slate-200/80 dark:border-white/10 space-y-2.5">
                   <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    Share link created
+                    Share link ready — works on phone &amp; PC
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <input
                       type="text"
                       readOnly
                       value={createdUrl}
-                      className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                      className="flex-1 min-h-[42px] px-3 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                     />
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy()}
-                      className="px-3 py-1.5 text-xs font-medium rounded bg-blue-700 text-white inline-flex items-center gap-1"
-                    >
-                      {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copied ? 'Copied' : 'Copy'}</span>
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy()}
+                        className="flex-1 sm:flex-none min-h-[42px] px-3.5 text-xs font-medium rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center justify-center gap-1.5"
+                      >
+                        {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      {canNativeShare && (
+                        <button
+                          type="button"
+                          onClick={() => void handleNativeShare()}
+                          className="min-h-[42px] px-3.5 text-xs font-medium rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-800 text-slate-800 dark:text-white inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Share</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

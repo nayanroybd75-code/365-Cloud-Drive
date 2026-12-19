@@ -19,6 +19,7 @@ import telegramRoutes from './modules/telegram/telegram.routes.ts';
 import tenantsRoutes from './modules/tenants/tenants.routes.ts';
 import uploadsRoutes from './modules/uploads/uploads.routes.ts';
 import vaultRoutes from './modules/vault/vault.routes.ts';
+import webdavRoutes from './modules/webdav/webdav.routes.ts';
 
 function isAllowedClientOrigin(origin: string): boolean {
   const staticAllowed = new Set([
@@ -88,6 +89,9 @@ export function createApiApp() {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
+
+  // Mount WebDAV before JSON body parser so Windows PC Drive Mode PUT requests stream raw file bytes
+  app.use('/webdav', webdavRoutes);
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));

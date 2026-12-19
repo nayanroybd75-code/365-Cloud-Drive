@@ -31,7 +31,8 @@ import {
 import {
   apiRequest,
   ApiError,
-  fetchAuthenticatedBlob,
+  createDownloadTicketUrl,
+  downloadFileReliably,
   formatBytes,
   formatDateTime,
   uploadFileWithProgress,
@@ -512,19 +513,13 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
     setOpenMenuId(null);
     setError(null);
     try {
-      const { blob } = await fetchAuthenticatedBlob({
+      await downloadFileReliably({
         fileId: file.id,
+        fileName: file.name,
+        sizeBytes: file.sizeBytes,
+        mimeType: file.mimeType,
         tenantId: workspace.id,
-        inline: false,
       });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = file.name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Download failed.');
     }
@@ -560,14 +555,16 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
     });
 
     try {
-      const { blob } = await fetchAuthenticatedBlob({
+      const ticket = await createDownloadTicketUrl({
         fileId: file.id,
         tenantId: workspace.id,
         inline: true,
       });
 
       if (isText) {
-        const text = await blob.text();
+        const res = await fetch(ticket.url, { headers: { Range: 'bytes=0-120000' } });
+        if (!res.ok) throw new ApiError('Unable to load text preview.', res.status);
+        const text = await res.text();
         setPreviewState({
           file,
           url: null,
@@ -576,10 +573,9 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
           unsupported: false,
         });
       } else {
-        const objectUrl = URL.createObjectURL(blob);
         setPreviewState({
           file,
-          url: objectUrl,
+          url: ticket.url,
           textContent: null,
           loading: false,
           unsupported: false,
@@ -860,28 +856,28 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
 
       {/* Search, Category Filter, Sort & View Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 min-w-0">
+          <div className="relative w-full sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search files and folders..."
-              className="pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600 w-56"
+              className="w-full min-h-[42px] pl-9 pr-3 text-xs rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/80 dark:bg-slate-900/80 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+          <div className="flex items-center gap-1 p-1 glass-panel rounded-xl overflow-x-auto max-w-full">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setCategory(cat.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                   category === cat.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/5'
                 }`}
               >
                 {cat.label}
@@ -1466,9 +1462,164 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
           })}
         </div>
       ) : (
-        /* List View */
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-visible">
-          <div className="overflow-x-auto">
+        /* List View (Dedicated Mobile Cards + Full Desktop Table) */
+        <div className="glass-panel rounded-3xl overflow-hidden md:overflow-visible">
+          {/* Mobile-Friendly Card List (No horizontal table clipping on phones) */}
+          <div className="md:hidden divide-y divide-slate-200/50 dark:divide-white/10">
+            {folders.map((folder) => (
+              <div key={`m-folder-${folder.id}`} className="p-3.5 space-y-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (mode === 'my-files') setCurrentFolderId(folder.id);
+                    }}
+                    className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-blue-600/12 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                      <Folder className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                        {folder.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        Folder · {formatDateTime(folder.updatedAt)}
+                      </p>
+                    </div>
+                  </button>
+                  {mode !== 'trash' ? (
+                    canRename && (
+                      <button
+                        type="button"
+                        aria-label="Share folder"
+                        onClick={() =>
+                          setShareTarget({ type: 'folder', id: folder.id, name: folder.name })
+                        }
+                        className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-white/60 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    )
+                  ) : (
+                    canRestore && (
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreItem('folder', folder.id)}
+                        className="min-h-[38px] px-3 text-xs font-medium rounded-xl bg-blue-600 text-white shrink-0"
+                      >
+                        Restore
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {files.map((file) => {
+              const Icon = getFileIcon(file.mimeType);
+              return (
+                <div key={`m-file-${file.id}`} className="p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (mode !== 'trash' && canDownload) void handlePreviewFile(file);
+                      }}
+                      className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 dark:text-white truncate">
+                          {file.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                          {formatBytes(file.sizeBytes)} ·{' '}
+                          {file.storageProvider === 'telegram' ? 'Telegram' : 'Staging'}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {mode !== 'trash' ? (
+                      <>
+                        {canDownload && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePreviewFile(file)}
+                            className="flex-1 min-h-[42px] px-3 rounded-xl text-xs font-medium bg-white/75 dark:bg-slate-800/80 border border-slate-200/70 dark:border-white/10 text-slate-800 dark:text-white inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View</span>
+                          </button>
+                        )}
+                        {canDownload && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadFile(file)}
+                            className="flex-1 min-h-[42px] px-3 rounded-xl text-xs font-medium bg-blue-600/12 text-blue-700 dark:text-blue-300 inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </button>
+                        )}
+                        {canShare && (
+                          <button
+                            type="button"
+                            aria-label="Share file"
+                            onClick={() =>
+                              setShareTarget({ type: 'file', id: file.id, name: file.name })
+                            }
+                            className="min-w-[42px] min-h-[42px] rounded-xl bg-white/75 dark:bg-slate-800/80 border border-slate-200/70 dark:border-white/10 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center"
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            aria-label="Move to Trash"
+                            onClick={() => void handleDeleteItem('file', file.id, false)}
+                            className="min-w-[42px] min-h-[42px] rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 inline-flex items-center justify-center"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {canRestore && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRestoreItem('file', file.id)}
+                            className="flex-1 min-h-[42px] px-3 rounded-xl text-xs font-medium bg-blue-600 text-white inline-flex items-center justify-center gap-1.5"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Restore</span>
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteItem('file', file.id, true)}
+                            className="flex-1 min-h-[42px] px-3 rounded-xl text-xs font-medium bg-red-600 text-white inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete Forever</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
@@ -1949,9 +2100,15 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
                   className="max-h-[68vh] max-w-full object-contain rounded-lg"
                 />
               ) : previewState.url && previewState.file.mimeType.startsWith('video/') ? (
-                <video src={previewState.url} controls className="max-h-[68vh] max-w-full rounded-lg" />
+                <video
+                  src={previewState.url}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="max-h-[68vh] max-w-full rounded-xl bg-black"
+                />
               ) : previewState.url && previewState.file.mimeType.startsWith('audio/') ? (
-                <audio src={previewState.url} controls className="w-full max-w-md" />
+                <audio src={previewState.url} controls preload="metadata" className="w-full max-w-md" />
               ) : previewState.url && previewState.file.mimeType === 'application/pdf' ? (
                 <iframe
                   src={previewState.url}

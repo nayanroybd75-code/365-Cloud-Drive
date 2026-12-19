@@ -3,6 +3,9 @@ import {
   Check,
   Copy,
   Download,
+  Eye,
+  EyeOff,
+  HardDrive,
   Laptop,
   RefreshCw,
   Send,
@@ -71,6 +74,15 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
 }) => {
   const [manifest, setManifest] = useState<ClientManifestResponse | null>(null);
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
+  const [webdavConfig, setWebdavConfig] = useState<{
+    webdavUrl: string;
+    username: string;
+    driveKey: string;
+    recommendedDriveLetter: string;
+    mountCommand: string;
+  } | null>(null);
+  const [driveLetter, setDriveLetter] = useState('Z:');
+  const [showDriveKey, setShowDriveKey] = useState(false);
   const [serverUrl, setServerUrl] = useState(() =>
     typeof window !== 'undefined' ? window.location.origin : '',
   );
@@ -86,12 +98,20 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const [manifestRes, devicesRes] = await Promise.all([
+      const [manifestRes, devicesRes, davRes] = await Promise.all([
         apiRequest<ClientManifestResponse>('/api/v1/clients/manifest', { skipAuth: true }),
         apiRequest<{ devices: DeviceRecord[] }>('/api/v1/devices'),
+        apiRequest<{
+          webdavUrl: string;
+          username: string;
+          driveKey: string;
+          recommendedDriveLetter: string;
+          mountCommand: string;
+        }>('/api/v1/clients/webdav-config', { tenantId: workspace.id }).catch(() => null),
       ]);
       setManifest(manifestRes);
       setDevices(devicesRes.devices);
+      setWebdavConfig(davRes);
       if (manifestRes.apiBaseUrl) {
         setServerUrl(manifestRes.apiBaseUrl);
       }
@@ -100,7 +120,7 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [workspace.id]);
 
   useEffect(() => {
     void loadData();
@@ -114,6 +134,29 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
   const windowsCmd = `.\\platforms\\desktop\\build-windows.ps1 -ApiUrl "${cleanServerUrl}"`;
   const androidWinCmd = `.\\platforms\\mobile\\build-android-apk.ps1 -ApiUrl "${cleanServerUrl}"`;
   const androidUnixCmd = `./platforms/mobile/build-android-apk.sh "${cleanServerUrl}"`;
+
+  const mountCommand = webdavConfig
+    ? `net use ${driveLetter} "${webdavConfig.webdavUrl}" /user:"${webdavConfig.username}" "${webdavConfig.driveKey}" /persistent:yes`
+    : '';
+
+  const mountBatchContent = webdavConfig
+    ? `@echo off
+title Mount 365 Cloud Drive (${driveLetter})
+echo Disconnecting any previous ${driveLetter} mapping...
+net use ${driveLetter} /delete /y >nul 2>&1
+echo Mounting 365 Cloud Drive to ${driveLetter} ...
+net use ${driveLetter} "${webdavConfig.webdavUrl}" /user:"${webdavConfig.username}" "${webdavConfig.driveKey}" /persistent:yes
+if %errorlevel% equ 0 (
+  echo.
+  echo SUCCESS! Open "This PC" to use ${driveLetter} as a normal Windows drive.
+  explorer ${driveLetter}\\
+) else (
+  echo.
+  echo Could not mount automatically. Make sure the WebClient service is running (services.msc -^> WebClient).
+)
+pause
+`
+    : '';
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -253,6 +296,149 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
             {nativeDevices.length} native Windows/Android {nativeDevices.length === 1 ? 'device' : 'devices'} linked
           </p>
         </div>
+      </section>
+
+      {/* Windows PC Drive Mode (Mount as Z:\ via WebDAV) */}
+      <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-600 to-sky-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <HardDrive className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                Windows PC Drive Mode (Mount as {driveLetter})
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                Use 365 Cloud Drive directly inside Windows File Explorer like a normal hard drive (drag, drop, open &amp; save files)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <label htmlFor="drive-letter-select" className="text-xs text-slate-600 dark:text-slate-400">
+              Drive Letter
+            </label>
+            <select
+              id="drive-letter-select"
+              value={driveLetter}
+              onChange={(e) => setDriveLetter(e.target.value)}
+              className="min-h-[40px] px-3 text-xs font-mono rounded-xl border border-slate-200 dark:border-white/15 bg-white/80 dark:bg-slate-950/70 text-slate-900 dark:text-white"
+            >
+              {['Z:', 'Y:', 'X:', 'W:', 'V:', 'G:'].map((letter) => (
+                <option key={letter} value={letter}>
+                  {letter}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {webdavConfig ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-2xl bg-white/60 dark:bg-slate-950/50 border border-slate-200/70 dark:border-white/10 space-y-1">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">WebDAV Drive URL</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11px] font-mono text-slate-800 dark:text-slate-200 truncate">
+                    {webdavConfig.webdavUrl}
+                  </code>
+                  <button
+                    type="button"
+                    aria-label="Copy WebDAV URL"
+                    onClick={() => void handleCopy('davUrl', webdavConfig.webdavUrl)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-600/10"
+                  >
+                    {copiedKey === 'davUrl' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-white/60 dark:bg-slate-950/50 border border-slate-200/70 dark:border-white/10 space-y-1">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Username</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11px] font-mono text-slate-800 dark:text-slate-200 truncate">
+                    {webdavConfig.username}
+                  </code>
+                  <button
+                    type="button"
+                    aria-label="Copy username"
+                    onClick={() => void handleCopy('davUser', webdavConfig.username)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-600/10"
+                  >
+                    {copiedKey === 'davUser' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-white/60 dark:bg-slate-950/50 border border-slate-200/70 dark:border-white/10 space-y-1">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Windows Drive Key</p>
+                <div className="flex items-center gap-1.5">
+                  <code className="flex-1 text-[11px] font-mono text-slate-800 dark:text-slate-200 truncate">
+                    {showDriveKey ? webdavConfig.driveKey : '••••••••••••••••••••••••'}
+                  </code>
+                  <button
+                    type="button"
+                    aria-label={showDriveKey ? 'Hide Drive Key' : 'Show Drive Key'}
+                    onClick={() => setShowDriveKey((v) => !v)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-600/10"
+                  >
+                    {showDriveKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Copy Drive Key"
+                    onClick={() => void handleCopy('davKey', webdavConfig.driveKey)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-600/10"
+                  >
+                    {copiedKey === 'davKey' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Terminal className="w-3.5 h-3.5 text-slate-400" />
+                <span>One-Line Windows CMD / PowerShell Mount Command</span>
+              </p>
+              <pre className="p-3.5 rounded-2xl bg-slate-950 text-slate-100 text-[11px] font-mono overflow-x-auto">
+                {mountCommand}
+              </pre>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadTextFile(
+                    `Mount-365-Cloud-Drive-${driveLetter.replace(':', '')}.bat`,
+                    mountBatchContent,
+                  )
+                }
+                className="min-h-[42px] px-4 text-xs font-medium rounded-xl bg-blue-600 hover:bg-blue-700 text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download 1-Click Windows Mount (.bat)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopy('mountCmd', mountCommand)}
+                className="min-h-[42px] px-4 text-xs font-medium rounded-xl border border-slate-200 dark:border-white/15 bg-white/70 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {copiedKey === 'mountCmd' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'mountCmd' ? 'Command Copied' : 'Copy Mount Command'}</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Tip: Double-click the downloaded <strong>.bat</strong> file on Windows 10/11 to instantly add drive <strong>{driveLetter}</strong> under <strong>This PC</strong>. Your Drive Key rotates automatically if you reset your password.
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {loading ? 'Preparing Windows Drive Mode credentials...' : 'Sign in with your workspace account to generate your Windows Drive Key.'}
+          </p>
+        )}
       </section>
 
       {/* Server API Endpoint Selector for Building Native Clients */}

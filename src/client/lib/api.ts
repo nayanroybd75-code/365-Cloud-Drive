@@ -525,6 +525,133 @@ export async function fetchAuthenticatedBlob(params: {
   };
 }
 
+export async function createDownloadTicketUrl(params: {
+  fileId: string;
+  tenantId: string;
+  inline?: boolean;
+}): Promise<{ url: string; sizeBytes: number; mimeType: string; fileName: string }> {
+  const res = await apiRequest<{
+    relativeUrl: string;
+    sizeBytes: number;
+    mimeType: string;
+    fileName: string;
+  }>(`/api/v1/downloads/${encodeURIComponent(params.fileId)}/ticket`, {
+    method: 'POST',
+    tenantId: params.tenantId,
+    body: { inline: Boolean(params.inline) },
+  });
+  return {
+    url: resolveApiUrl(res.relativeUrl),
+    sizeBytes: res.sizeBytes,
+    mimeType: res.mimeType,
+    fileName: res.fileName,
+  };
+}
+
+const DIRECT_DOWNLOAD_LIMIT_BYTES = 16 * 1024 * 1024;
+const DOWNLOAD_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
+
+export async function downloadUrlWithRangeChunks(params: {
+  url: string;
+  fileName: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  onProgress?: (percent: number, loadedBytes: number, totalBytes: number) => void;
+}): Promise<void> {
+  const totalBytes = params.sizeBytes ?? 0;
+
+  if (totalBytes <= DIRECT_DOWNLOAD_LIMIT_BYTES) {
+    const a = document.createElement('a');
+    a.href = params.url;
+    a.download = params.fileName;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    params.onProgress?.(100, totalBytes, totalBytes);
+    return;
+  }
+
+  const parts: BlobPart[] = [];
+  let offset = 0;
+
+  while (offset < totalBytes) {
+    const end = Math.min(offset + DOWNLOAD_RANGE_CHUNK_BYTES - 1, totalBytes - 1);
+    let chunkBuf: ArrayBuffer | null = null;
+    let lastErr: unknown;
+
+    for (let attempt = 1; attempt <= 3 && !chunkBuf; attempt++) {
+      try {
+        const res = await safeFetch(params.url, {
+          headers: { Range: `bytes=${offset}-${end}` },
+        });
+        if (!res.ok && res.status !== 206) {
+          let msg = `Download failed (HTTP ${res.status}).`;
+          try {
+            const errJson = (await res.json()) as { error?: string };
+            if (errJson.error) msg = errJson.error;
+          } catch {
+            // ignore non-json
+          }
+          throw new ApiError(msg, res.status);
+        }
+        chunkBuf = await res.arrayBuffer();
+        if (chunkBuf.byteLength === 0) {
+          throw new ApiError('Received empty data chunk from server.', 502);
+        }
+      } catch (err) {
+        lastErr = err;
+        const retryable =
+          err instanceof ApiError ? err.status === 0 || err.status === 429 || err.status >= 500 : true;
+        if (!retryable || attempt >= 3) throw err;
+        await new Promise((r) => setTimeout(r, attempt * 900));
+      }
+    }
+
+    if (!chunkBuf) {
+      throw lastErr instanceof Error ? lastErr : new ApiError('Chunked download failed.', 0);
+    }
+
+    parts.push(chunkBuf);
+    offset += chunkBuf.byteLength;
+    const pct = totalBytes > 0 ? Math.min(99, Math.round((offset / totalBytes) * 100)) : 99;
+    params.onProgress?.(pct, Math.min(offset, totalBytes), totalBytes);
+  }
+
+  const blob = new Blob(parts, { type: params.mimeType || 'application/octet-stream' });
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = params.fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+  params.onProgress?.(100, totalBytes, totalBytes);
+}
+
+export async function downloadFileReliably(params: {
+  fileId: string;
+  fileName: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  tenantId: string;
+  onProgress?: (percent: number, loadedBytes: number, totalBytes: number) => void;
+}): Promise<void> {
+  const ticket = await createDownloadTicketUrl({
+    fileId: params.fileId,
+    tenantId: params.tenantId,
+    inline: false,
+  });
+  await downloadUrlWithRangeChunks({
+    url: ticket.url,
+    fileName: params.fileName || ticket.fileName,
+    sizeBytes: params.sizeBytes || ticket.sizeBytes,
+    mimeType: params.mimeType || ticket.mimeType,
+    onProgress: params.onProgress,
+  });
+}
+
 export async function uploadVaultFile(params: {
   file: File;
   tenantId: string;

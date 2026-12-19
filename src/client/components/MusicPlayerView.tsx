@@ -25,7 +25,7 @@ import {
 import {
   apiRequest,
   ApiError,
-  fetchAuthenticatedBlob,
+  createDownloadTicketUrl,
   formatBytes,
   uploadFileWithProgress,
 } from '../lib/api.ts';
@@ -418,17 +418,16 @@ export const MusicPlayerView: React.FC<MusicPlayerViewProps> = ({
           }
           playbackSrc = track.streamUrl;
         } else if (track.source === 'cloud' && track.fileId) {
-          const { blob } = await fetchAuthenticatedBlob({
+          if (audioBlobUrlRef.current) {
+            URL.revokeObjectURL(audioBlobUrlRef.current);
+            audioBlobUrlRef.current = null;
+          }
+          const ticket = await createDownloadTicketUrl({
             fileId: track.fileId,
             tenantId: workspace.id,
             inline: true,
           });
-          if (audioBlobUrlRef.current) {
-            URL.revokeObjectURL(audioBlobUrlRef.current);
-          }
-          const nextUrl = URL.createObjectURL(blob);
-          audioBlobUrlRef.current = nextUrl;
-          playbackSrc = nextUrl;
+          playbackSrc = ticket.url;
         } else {
           throw new Error('Track stream source is unavailable.');
         }
@@ -542,18 +541,17 @@ export const MusicPlayerView: React.FC<MusicPlayerViewProps> = ({
     }
 
     try {
-      const { blob } = await fetchAuthenticatedBlob({
+      if (videoBlobUrlRef.current) {
+        URL.revokeObjectURL(videoBlobUrlRef.current);
+        videoBlobUrlRef.current = null;
+      }
+      const ticket = await createDownloadTicketUrl({
         fileId: file.id,
         tenantId: workspace.id,
         inline: true,
       });
-      if (videoBlobUrlRef.current) {
-        URL.revokeObjectURL(videoBlobUrlRef.current);
-      }
-      const nextUrl = URL.createObjectURL(blob);
-      videoBlobUrlRef.current = nextUrl;
       setActiveVideo(file);
-      setActiveVideoUrl(nextUrl);
+      setActiveVideoUrl(ticket.url);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to stream this cloud video.');
     } finally {
@@ -680,8 +678,8 @@ export const MusicPlayerView: React.FC<MusicPlayerViewProps> = ({
       />
 
       {/* Header + 3-Way Segmented Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             Ad-Free Music &amp; Media Hub
           </h1>
@@ -690,41 +688,41 @@ export const MusicPlayerView: React.FC<MusicPlayerViewProps> = ({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-2xl glass-panel self-start overflow-x-auto max-w-full">
+        <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-2xl glass-panel w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('discover')}
-            className={`min-h-[42px] px-3.5 text-xs font-medium rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 text-xs font-medium rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'discover'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/5'
             }`}
           >
-            <Compass className="w-3.5 h-3.5" />
-            <span>Discover Music</span>
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+            <span>Discover</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('cloud')}
-            className={`min-h-[42px] px-3.5 text-xs font-medium rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 text-xs font-medium rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'cloud'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/5'
             }`}
           >
-            <Music className="w-3.5 h-3.5" />
-            <span>My Cloud &amp; Playlists</span>
+            <Music className="w-3.5 h-3.5 shrink-0" />
+            <span>Cloud Audio</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('videos')}
-            className={`min-h-[42px] px-3.5 text-xs font-medium rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 text-xs font-medium rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'videos'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/5'
             }`}
           >
-            <Film className="w-3.5 h-3.5" />
+            <Film className="w-3.5 h-3.5 shrink-0" />
             <span>Cloud Videos</span>
           </button>
         </div>

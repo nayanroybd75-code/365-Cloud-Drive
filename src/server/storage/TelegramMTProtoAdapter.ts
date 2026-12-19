@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { and, asc, eq } from 'drizzle-orm';
-import { Api, client as tgClientHelpers } from 'telegram';
+import { Api, client as tgClientHelpers, helpers } from 'telegram';
 import { db } from '../../db/index.ts';
 import { fileParts, files } from '../../db/schema.ts';
 import {
@@ -376,7 +376,7 @@ export class TelegramMTProtoAdapter implements StorageProviderAdapter {
     chatId: string;
     sizeBytes: number;
     messageIds: number[];
-    partRows: { id: string; partIndex: number; telegramMessageId: string | null }[];
+    partRows: { id: string; partIndex: number; sizeBytes: number; telegramMessageId: string | null }[];
   }> {
     const [fileRow] = await db
       .select({
@@ -403,6 +403,7 @@ export class TelegramMTProtoAdapter implements StorageProviderAdapter {
       .select({
         id: fileParts.id,
         partIndex: fileParts.partIndex,
+        sizeBytes: fileParts.sizeBytes,
         telegramMessageId: fileParts.telegramMessageId,
       })
       .from(fileParts)
@@ -431,13 +432,19 @@ export class TelegramMTProtoAdapter implements StorageProviderAdapter {
       chatId,
       sizeBytes: Number(fileRow?.sizeBytes ?? 0),
       messageIds,
-      partRows: parts,
+      partRows: parts.map((p) => ({
+        id: p.id,
+        partIndex: p.partIndex,
+        sizeBytes: Number(p.sizeBytes ?? 0),
+        telegramMessageId: p.telegramMessageId,
+      })),
     };
   }
 
   /**
-   * Streams single-part or multi-part files sequentially from Telegram MTProto
-   * into a Node PassThrough stream without loading full files into memory.
+   * Streams single-part or multi-part files (with exact HTTP byte-range slicing)
+   * sequentially from Telegram MTProto into a Node PassThrough stream without
+   * buffering full files in memory.
    */
   async getReadStream(params: ReadStreamParams): Promise<ReadStreamResult> {
     const manifest = await this.resolveMessageManifest(
@@ -461,7 +468,15 @@ export class TelegramMTProtoAdapter implements StorageProviderAdapter {
       }
     }
 
-    const orderedMessages: Api.Message[] = [];
+    const partSizeByMsgId = new Map<number, number>();
+    for (const part of manifest.partRows) {
+      const id = Number(part.telegramMessageId);
+      if (Number.isInteger(id) && id > 0 && part.sizeBytes > 0) {
+        partSizeByMsgId.set(id, part.sizeBytes);
+      }
+    }
+
+    const orderedParts: { msg: Api.Message; sizeBytes: number }[] = [];
     for (const id of manifest.messageIds) {
       const m = msgById.get(id);
       if (!m || !m.media) {
@@ -471,53 +486,174 @@ export class TelegramMTProtoAdapter implements StorageProviderAdapter {
           'TELEGRAM_CONTENT_MISSING',
         );
       }
-      orderedMessages.push(m);
+      let docSize = partSizeByMsgId.get(id) ?? 0;
+      if (
+        docSize <= 0 &&
+        m.media instanceof Api.MessageMediaDocument &&
+        m.media.document instanceof Api.Document
+      ) {
+        docSize = Number(m.media.document.size || 0);
+      }
+      orderedParts.push({ msg: m, sizeBytes: docSize });
+    }
+
+    const sumPartSizes = orderedParts.reduce((acc, p) => acc + p.sizeBytes, 0);
+    const totalSizeBytes = sumPartSizes > 0 ? sumPartSizes : manifest.sizeBytes;
+    if (orderedParts.length === 1 && orderedParts[0].sizeBytes <= 0 && totalSizeBytes > 0) {
+      orderedParts[0].sizeBytes = totalSizeBytes;
+    }
+
+    const hasValidRange =
+      params.start !== undefined &&
+      params.end !== undefined &&
+      totalSizeBytes > 0 &&
+      params.start >= 0 &&
+      params.end >= params.start &&
+      params.start < totalSizeBytes;
+
+    const reqStart = hasValidRange ? Math.max(0, Math.floor(params.start!)) : 0;
+    const reqEnd = hasValidRange
+      ? Math.min(Math.floor(params.end!), totalSizeBytes - 1)
+      : Math.max(0, totalSizeBytes - 1);
+    const expectedLength = totalSizeBytes > 0 ? reqEnd - reqStart + 1 : 0;
+
+    // Build exact per-part byte slices to fetch
+    const slices: { msg: Api.Message; localStart: number; length: number }[] = [];
+    let cursor = 0;
+    for (const part of orderedParts) {
+      if (totalSizeBytes === 0 || part.sizeBytes <= 0) {
+        slices.push({ msg: part.msg, localStart: 0, length: -1 });
+        continue;
+      }
+      const partStart = cursor;
+      const partEnd = cursor + part.sizeBytes - 1;
+      cursor += part.sizeBytes;
+
+      if (partEnd < reqStart) continue;
+      if (partStart > reqEnd) break;
+
+      const localStart = Math.max(0, reqStart - partStart);
+      const localEnd = Math.min(part.sizeBytes - 1, reqEnd - partStart);
+      const length = localEnd - localStart + 1;
+      if (length > 0) {
+        slices.push({ msg: part.msg, localStart, length });
+      }
     }
 
     const output = new PassThrough();
+    const REQUEST_SIZE = 512 * 1024;
+    let clientClosed = false;
+    output.on('close', () => {
+      clientClosed = true;
+    });
 
-    // Stream each part sequentially with bounded retry
+    // Stream each slice sequentially with resume-safe retry
     void (async () => {
       try {
-        for (const msg of orderedMessages) {
-          let partStreamed = false;
+        for (const slice of slices) {
+          if (clientClosed) break;
+
+          let writtenInSlice = 0;
+          let sliceDone = false;
           let lastErr: unknown;
 
-          for (let attempt = 1; attempt <= 2 && !partStreamed; attempt++) {
+          for (let attempt = 1; attempt <= 2 && !sliceDone; attempt++) {
             try {
-              for await (const chunk of tgClient.iterDownload({
-                file: msg.media!,
-                requestSize: 512 * 1024,
-              })) {
-                const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-                if (!output.write(buf)) {
-                  await new Promise<void>((resolve) => output.once('drain', resolve));
+              const targetLocalStart = slice.localStart + writtenInSlice;
+              const remainingTarget = slice.length >= 0 ? slice.length - writtenInSlice : -1;
+              if (remainingTarget === 0) {
+                sliceDone = true;
+                break;
+              }
+
+              // Align Telegram upload.getFile offset down to REQUEST_SIZE boundary
+              const alignedOffset = Math.floor(targetLocalStart / REQUEST_SIZE) * REQUEST_SIZE;
+              let skipBytes = targetLocalStart - alignedOffset;
+              let remaining = remainingTarget;
+
+              const iter = tgClient.iterDownload({
+                file: slice.msg.media!,
+                offset: helpers.returnBigInt(alignedOffset),
+                requestSize: REQUEST_SIZE,
+              });
+
+              for await (const rawChunk of iter) {
+                if (clientClosed) {
+                  await iter.close?.().catch(() => undefined);
+                  break;
+                }
+                let buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+                if (buf.length === 0) continue;
+
+                if (skipBytes > 0) {
+                  if (skipBytes >= buf.length) {
+                    skipBytes -= buf.length;
+                    continue;
+                  }
+                  buf = buf.subarray(skipBytes);
+                  skipBytes = 0;
+                }
+
+                if (remaining >= 0 && buf.length > remaining) {
+                  buf = buf.subarray(0, remaining);
+                }
+
+                if (buf.length > 0) {
+                  if (!output.write(buf)) {
+                    await new Promise<void>((resolve) => {
+                      const onDrain = () => {
+                        output.off('close', onClose);
+                        resolve();
+                      };
+                      const onClose = () => {
+                        output.off('drain', onDrain);
+                        resolve();
+                      };
+                      output.once('drain', onDrain);
+                      output.once('close', onClose);
+                    });
+                  }
+                  writtenInSlice += buf.length;
+                  if (remaining >= 0) {
+                    remaining -= buf.length;
+                    if (remaining <= 0) {
+                      await iter.close?.().catch(() => undefined);
+                      break;
+                    }
+                  }
                 }
               }
-              partStreamed = true;
+
+              sliceDone = true;
             } catch (err) {
               lastErr = err;
               telegramClientManager.recordError(manifest.connectionId, err);
-              if (attempt < 2) {
+              if (attempt < 2 && !clientClosed) {
                 await sleep(1000);
               }
             }
           }
 
-          if (!partStreamed) {
+          if (!sliceDone && !clientClosed) {
             throw lastErr ?? new Error('Telegram download stream failed.');
           }
         }
         telegramClientManager.recordSuccess(manifest.connectionId);
-        output.end();
+        if (!output.destroyed) {
+          output.end();
+        }
       } catch (err) {
-        output.destroy(err instanceof Error ? err : new Error('Telegram download interrupted.'));
+        if (!output.destroyed) {
+          output.destroy(err instanceof Error ? err : new Error('Telegram download interrupted.'));
+        }
       }
     })();
 
     return {
       stream: output,
-      sizeBytes: manifest.sizeBytes,
+      sizeBytes: hasValidRange ? expectedLength : totalSizeBytes,
+      totalSizeBytes,
+      isPartial: hasValidRange,
     };
   }
 
