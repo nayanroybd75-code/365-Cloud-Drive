@@ -81,6 +81,7 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
     recommendedDriveLetter: string;
     mountCommand: string;
   } | null>(null);
+  const [webdavError, setWebdavError] = useState<string | null>(null);
   const [driveLetter, setDriveLetter] = useState('Z:');
   const [showDriveKey, setShowDriveKey] = useState(false);
   const [serverUrl, setServerUrl] = useState(() =>
@@ -98,6 +99,7 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
     setLoading(true);
     setError(null);
     try {
+      setWebdavError(null);
       const [manifestRes, devicesRes, davRes] = await Promise.all([
         apiRequest<ClientManifestResponse>('/api/v1/clients/manifest', { skipAuth: true }),
         apiRequest<{ devices: DeviceRecord[] }>('/api/v1/devices'),
@@ -107,7 +109,14 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
           driveKey: string;
           recommendedDriveLetter: string;
           mountCommand: string;
-        }>('/api/v1/clients/webdav-config', { tenantId: workspace.id }).catch(() => null),
+        }>('/api/v1/clients/webdav-config', { tenantId: workspace.id }).catch((err: unknown) => {
+          setWebdavError(
+            err instanceof ApiError
+              ? err.message
+              : 'Could not generate Windows Drive Mode credentials.',
+          );
+          return null;
+        }),
       ]);
       setManifest(manifestRes);
       setDevices(devicesRes.devices);
@@ -140,22 +149,28 @@ export const NativeAppsView: React.FC<NativeAppsViewProps> = ({
     : '';
 
   const mountBatchContent = webdavConfig
-    ? `@echo off
-title Mount 365 Cloud Drive (${driveLetter})
-echo Disconnecting any previous ${driveLetter} mapping...
-net use ${driveLetter} /delete /y >nul 2>&1
-echo Mounting 365 Cloud Drive to ${driveLetter} ...
-net use ${driveLetter} "${webdavConfig.webdavUrl}" /user:"${webdavConfig.username}" "${webdavConfig.driveKey}" /persistent:yes
-if %errorlevel% equ 0 (
-  echo.
-  echo SUCCESS! Open "This PC" to use ${driveLetter} as a normal Windows drive.
-  explorer ${driveLetter}\\
-) else (
-  echo.
-  echo Could not mount automatically. Make sure the WebClient service is running (services.msc -^> WebClient).
-)
-pause
-`
+    ? [
+        '@echo off',
+        `title Mount 365 Cloud Drive (${driveLetter})`,
+        'echo Starting Windows WebClient service (if needed)...',
+        'net start WebClient >nul 2>&1',
+        `echo Disconnecting any previous ${driveLetter} mapping...`,
+        `net use ${driveLetter} /delete /y >nul 2>&1`,
+        `echo Mounting 365 Cloud Drive to ${driveLetter} ...`,
+        `net use ${driveLetter} "${webdavConfig.webdavUrl}" /user:"${webdavConfig.username}" "${webdavConfig.driveKey}" /persistent:yes`,
+        'if %errorlevel% equ 0 (',
+        '  echo.',
+        `  echo SUCCESS! Open "This PC" to use ${driveLetter} as a normal Windows drive.`,
+        `  explorer ${driveLetter}\\`,
+        ') else (',
+        '  echo.',
+        '  echo Could not mount automatically.',
+        '  echo 1. Make sure WebClient service is running: Win+R -^> services.msc -^> WebClient -^> Start',
+        '  echo 2. If needed, run this .bat file as Administrator once.',
+        ')',
+        'pause',
+        '',
+      ].join('\r\n')
     : '';
 
   const handleCopy = async (key: string, text: string) => {
@@ -436,7 +451,9 @@ pause
           </div>
         ) : (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {loading ? 'Preparing Windows Drive Mode credentials...' : 'Sign in with your workspace account to generate your Windows Drive Key.'}
+            {loading
+              ? 'Preparing Windows Drive Mode credentials...'
+              : webdavError || 'Sign in with your workspace account to generate your Windows Drive Key.'}
           </p>
         )}
       </section>

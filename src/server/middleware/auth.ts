@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { and, eq, isNull } from 'drizzle-orm';
-import { db } from '../../db/index.ts';
+import { db, isTransientDbError, withDbRetry } from '../../db/index.ts';
 import { devices, userSessions, users } from '../../db/schema.ts';
 import { adminAuth } from '../../lib/firebase-admin.ts';
 import { verifyAccessToken } from '../security/crypto.ts';
@@ -68,22 +68,24 @@ export async function requireAuth(
   const localPayload = verifyAccessToken(token);
   if (localPayload) {
     try {
-      const [session] = await db
-        .select({
-          id: userSessions.id,
-          revokedAt: userSessions.revokedAt,
-          expiresAt: userSessions.expiresAt,
-          deviceId: userSessions.deviceId,
-        })
-        .from(userSessions)
-        .where(
-          and(
-            eq(userSessions.id, localPayload.sid),
-            eq(userSessions.userId, localPayload.sub),
-            eq(userSessions.accessTokenJti, localPayload.jti),
-          ),
-        )
-        .limit(1);
+      const [session] = await withDbRetry(() =>
+        db
+          .select({
+            id: userSessions.id,
+            revokedAt: userSessions.revokedAt,
+            expiresAt: userSessions.expiresAt,
+            deviceId: userSessions.deviceId,
+          })
+          .from(userSessions)
+          .where(
+            and(
+              eq(userSessions.id, localPayload.sid),
+              eq(userSessions.userId, localPayload.sub),
+              eq(userSessions.accessTokenJti, localPayload.jti),
+            ),
+          )
+          .limit(1),
+      );
 
       if (!session || session.revokedAt || session.expiresAt <= new Date()) {
         res.status(401).json({ error: 'Session expired or revoked.' });
@@ -91,22 +93,26 @@ export async function requireAuth(
       }
 
       if (session.deviceId) {
-        const [device] = await db
-          .select({ isRevoked: devices.isRevoked })
-          .from(devices)
-          .where(eq(devices.id, session.deviceId))
-          .limit(1);
+        const [device] = await withDbRetry(() =>
+          db
+            .select({ isRevoked: devices.isRevoked })
+            .from(devices)
+            .where(eq(devices.id, session.deviceId!))
+            .limit(1),
+        );
         if (device?.isRevoked) {
           res.status(401).json({ error: 'This device has been revoked.' });
           return;
         }
       }
 
-      const [user] = await db
-        .select()
-        .from(users)
-        .where(and(eq(users.id, localPayload.sub), isNull(users.deletedAt)))
-        .limit(1);
+      const [user] = await withDbRetry(() =>
+        db
+          .select()
+          .from(users)
+          .where(and(eq(users.id, localPayload.sub), isNull(users.deletedAt)))
+          .limit(1),
+      );
 
       if (!user || user.status !== 'active') {
         res.status(403).json({ error: 'Account is suspended or unavailable.' });
@@ -130,28 +136,41 @@ export async function requireAuth(
       return;
     } catch (error) {
       console.error('Error verifying session token:', error);
+      if (isTransientDbError(error)) {
+        res.status(503).json({ error: 'Database is waking up, please try again in a moment.' });
+        return;
+      }
       res.status(500).json({ error: 'Authentication check failed.' });
       return;
     }
   }
 
-  // Path B: Firebase ID Token verification
+  // Path B: Firebase ID Token verification (isolated from DB errors)
+  let decoded;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = (decoded.email || '').toLowerCase().trim();
-    if (!email) {
-      res.status(401).json({ error: 'Authenticated identity missing email.' });
-      return;
-    }
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Bearer token verification failed:', error instanceof Error ? error.message : 'invalid');
+    res.status(401).json({ error: 'Invalid or expired authentication token.' });
+    return;
+  }
 
-    const [existingUser] = await db
-      .select()
-      .from(users)
-      .where(and(eq(users.firebaseUid, decoded.uid), isNull(users.deletedAt)))
-      .limit(1);
+  const email = (decoded.email || '').toLowerCase().trim();
+  if (!email) {
+    res.status(401).json({ error: 'Authenticated identity missing email.' });
+    return;
+  }
 
-    let dbUser = existingUser;
-    if (!dbUser) {
+  try {
+    const dbUser = await withDbRetry(async () => {
+      const [existingUser] = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.firebaseUid, decoded.uid), isNull(users.deletedAt)))
+        .limit(1);
+
+      if (existingUser) return existingUser;
+
       // Check if an email account already exists to link safely
       const [byEmail] = await db
         .select()
@@ -171,37 +190,37 @@ export async function requireAuth(
           })
           .where(eq(users.id, byEmail.id))
           .returning();
-        dbUser = updated;
-      } else {
-        const configuredSuperAdmin = (process.env['SUPER_ADMIN_EMAIL'] || 'nayanroybd75@gmail.com')
-          .toLowerCase()
-          .trim();
-        const isSuperAdmin = email === configuredSuperAdmin;
-        const [inserted] = await db
-          .insert(users)
-          .values({
-            firebaseUid: decoded.uid,
-            email,
-            fullName: decoded.name || email.split('@')[0],
-            avatarUrl: decoded.picture || null,
-            emailVerified: Boolean(decoded.email_verified),
-            status: 'active',
-            isSuperAdmin,
-            platformRole: isSuperAdmin ? 'super_admin' : null,
-            lastLoginAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: users.email,
-            set: {
-              firebaseUid: decoded.uid,
-              lastLoginAt: new Date(),
-              updatedAt: new Date(),
-            },
-          })
-          .returning();
-        dbUser = inserted;
+        return updated;
       }
-    }
+
+      const configuredSuperAdmin = (process.env['SUPER_ADMIN_EMAIL'] || 'nayanroybd75@gmail.com')
+        .toLowerCase()
+        .trim();
+      const isSuperAdmin = email === configuredSuperAdmin;
+      const [inserted] = await db
+        .insert(users)
+        .values({
+          firebaseUid: decoded.uid,
+          email,
+          fullName: decoded.name || email.split('@')[0],
+          avatarUrl: decoded.picture || null,
+          emailVerified: Boolean(decoded.email_verified),
+          status: 'active',
+          isSuperAdmin,
+          platformRole: isSuperAdmin ? 'super_admin' : null,
+          lastLoginAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: users.email,
+          set: {
+            firebaseUid: decoded.uid,
+            lastLoginAt: new Date(),
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      return inserted;
+    });
 
     if (!dbUser || dbUser.status !== 'active') {
       res.status(403).json({ error: 'Account is suspended or unavailable.' });
@@ -221,7 +240,18 @@ export async function requireAuth(
     };
     next();
   } catch (error) {
-    console.error('Bearer token verification failed:', error instanceof Error ? error.message : 'invalid');
-    res.status(401).json({ error: 'Invalid or expired authentication token.' });
+    const causeMsg =
+      error && typeof error === 'object' && 'cause' in error && (error as { cause?: Error }).cause
+        ? (error as { cause?: Error }).cause?.message
+        : undefined;
+    console.error(
+      'Database lookup during Firebase auth failed:',
+      causeMsg || (error instanceof Error ? error.message : 'unknown error'),
+    );
+    if (isTransientDbError(error)) {
+      res.status(503).json({ error: 'Database is waking up, please try again in a moment.' });
+      return;
+    }
+    res.status(500).json({ error: 'Unable to load account profile right now.' });
   }
 }

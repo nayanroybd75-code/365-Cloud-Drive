@@ -57,7 +57,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   starred: 'Starred',
   trash: 'Trash',
   'telegram-storage': 'Telegram Storage',
-  'native-apps': 'Windows & Android Apps',
+  'native-apps': 'PC Drive & Apps',
   devices: 'Devices',
   team: 'Team & Members',
   activity: 'Activity Logs',
@@ -127,11 +127,25 @@ export default function App() {
       if (fbUser && (!isNativeShell() || getApiBaseUrl())) {
         try {
           setFirebaseAuthMode();
-          const res = await apiRequest<{
-            user: UserProfile;
-            workspaces: WorkspaceSummary[];
-            defaultTenantId: string;
-          }>('/api/v1/auth/firebase-sync', { method: 'POST' });
+          const syncSession = () =>
+            apiRequest<{
+              user: UserProfile;
+              workspaces: WorkspaceSummary[];
+              defaultTenantId: string;
+            }>('/api/v1/auth/firebase-sync', { method: 'POST' });
+
+          let res;
+          try {
+            res = await syncSession();
+          } catch (firstErr) {
+            const status = firstErr instanceof ApiError ? firstErr.status : -1;
+            if (status === 503 || status === 0) {
+              await new Promise((resolve) => window.setTimeout(resolve, 1200));
+              res = await syncSession();
+            } else {
+              throw firstErr;
+            }
+          }
           if (!active) return;
           setUser(res.user);
           setWorkspaces(res.workspaces);

@@ -180,6 +180,22 @@ export async function apiRequest<T>(
         // Proceed with original 401 response
       }
     }
+  } else if (
+    response.status === 401 &&
+    activeAuthMode === 'firebase' &&
+    !options.skipAuth &&
+    firebaseAuth.currentUser
+  ) {
+    try {
+      const freshToken = await firebaseAuth.currentUser.getIdToken(true);
+      headers.set('Authorization', `Bearer ${freshToken}`);
+      response = await doFetch();
+    } catch {
+      // Proceed with original 401 response
+    }
+  } else if (response.status === 503 && !options.skipAuth) {
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    response = await doFetch();
   }
 
   const text = await response.text();

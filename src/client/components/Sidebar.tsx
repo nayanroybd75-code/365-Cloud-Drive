@@ -14,6 +14,7 @@ import {
   Lock,
   RefreshCw,
   Music,
+  HardDrive,
 } from 'lucide-react';
 import { formatBytes } from '../lib/api.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
@@ -56,6 +57,7 @@ const NAV_GROUPS: {
   {
     label: 'Sync & Settings',
     items: [
+      { id: 'native-apps', label: 'PC Drive & Apps', icon: HardDrive },
       { id: 'backup-sync', label: 'Backup & Sync', icon: RefreshCw },
       { id: 'devices', label: 'Devices', icon: MonitorSmartphone },
       { id: 'settings', label: 'Settings', icon: Settings },
